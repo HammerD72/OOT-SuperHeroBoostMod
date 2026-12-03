@@ -353,6 +353,7 @@ NO_LAZY = False  # --no-lazy: no lazy-binding check in the input wrappers (ReLin
 COMPAT = False   # --compat: read input through the shared PLT stub (the five input call sites stay stock)
 SLOTS = False    # --slots: also hook the four equip calls (buttonMapping)
 REKARINA = False  # --rekarina: synthetic eh_frame_hdr function seeds for Rekarina's lifter
+SKIP_SITES: set[int] = set()  # --skip-site: sites left stock (Longshot: its own hook sites there)
 # PLT stub of the input reader used during gameplay: first instruction `adrp x16, GOT3`.
 COMPAT_STUB = (0x3C42800, "hook_stub3", 0xB00083F0)
 
@@ -402,7 +403,24 @@ def make_ips(symbols: dict[str, int], features: list[str]) -> bytes:
         out += struct.pack(">H", 4)
         out += struct.pack("<I", encode_bl(site, symbols[name]))
     out += b"EEOF"
-    return bytes(out)
+    return drop_sites(bytes(out), SKIP_SITES)
+
+
+def drop_sites(ips: bytes, skip: set[int]) -> bytes:
+    """The IPS without the records at the given main-relative sites (they stay the stock instruction). Longshot's
+    builder refuses a mod's whole patch file when one record overwrites code its own hook sites use."""
+    if not skip:
+        return ips
+    out, pos = bytearray(ips[:5]), 5
+    while ips[pos:pos + 4] != b"EEOF":
+        off, size = struct.unpack_from(">IH", ips, pos)
+        rec = ips[pos:pos + 6 + size]
+        pos += 6 + size
+        if off - 0x100 in skip:
+            print(f"left out site main+{off - 0x100:#x} (--skip-site)")
+            continue
+        out += rec
+    return bytes(out + b"EEOF")
 
 
 def main() -> int:
@@ -424,8 +442,12 @@ def main() -> int:
                     help="keep the diagnostic dump (save:/slot_00/shbdebug.bin, and one dump each time the game "
                          "opens progress.sav). Test builds only: it creates files in the game's save volume from "
                          "the input hook, which can race gmd::SaveDataMgr while it commits (fs: save: published)")
+    ap.add_argument("--skip-site", action="append", default=[],
+                    help="a main-relative hook site to leave stock, e.g. 0x33C9AB4 (Longshot nightly-1022: its "
+                         "items.shortcutConfirm site); repeatable")
     args = ap.parse_args()
-    global COMPAT, NO_LAZY, BASE, LINK_SCRIPT, SLOTS, REKARINA
+    global COMPAT, NO_LAZY, BASE, LINK_SCRIPT, SLOTS, REKARINA, SKIP_SITES
+    SKIP_SITES = {int(s, 0) for s in args.skip_site}
     SLOTS = args.slots
     NO_LAZY = args.no_lazy
     REKARINA = args.rekarina
