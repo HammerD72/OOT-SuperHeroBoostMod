@@ -84,6 +84,9 @@ void player_guard_event(u32 id) { g_guard_calls[id - 6]++; guard_hit(); }
 char g_guard_names[16][24];  /* diagnostic: every distinct state name that starts with "Guard" */
 u32 g_guard_n;
 static int g_in_spin;   /* the previous action state was already a spin (ChargeAttack -> ChargeAttackReverse) */
+static u32 g_hook_frame;   /* frame of the last hookshot / longshot shot that counted (0 = none) */
+#define HOOK_SHOT_GAP 30u  /* frames: Hook_Shoot* states this close together (body and upper-body names, the
+                            * shield-guard variants) are one shot */
 static void classify(const char *n) {
     if (starts(n, "Guard") || starts(n, "Shield")) {
         int known = 0;
@@ -95,6 +98,11 @@ static void classify(const char *n) {
     else if (eq(n, "Rolling")) { g_pending |= PEV_ROLL; g_ev[0]++; }
     else if (starts(n, "CutHammer")) { g_pending |= PEV_HAMMER; g_ev[2]++; }
     else if (starts(n, "BowShoot") || starts(n, "SlingShoot") || starts(n, "SlingshotShoot")) { g_pending |= PEV_SHOT; g_ev[4]++; }
+    else if (starts(n, "Hook_Shoot")) {   /* hookshot / longshot fired: costs like a shot */
+        u32 f = hud_frame_count();
+        if (!g_hook_frame || f - g_hook_frame >= HOOK_SHOT_GAP) { g_pending |= PEV_SHOT; g_ev[4]++; }
+        g_hook_frame = f ? f : 1;
+    }
     else if (starts(n, "BoomerangThrow") || eq(n, "BoomerangSt")) { g_pending |= PEV_BOOMERANG; g_ev[2]++; }
     else if (eq(n, "SideStep")) { g_pending |= PEV_SIDESTEP; g_ev[0]++; }
     else if (starts(n, "BackFlip")) { g_pending |= PEV_BACKFLIP; g_ev[0]++; }

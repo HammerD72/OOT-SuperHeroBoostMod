@@ -518,7 +518,7 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
             g_combat_hold = COMBAT_HOLD_FRAMES;
             spend(g_config.sidestep_cost);
         }
-        if ((ev & PEV_SHOT) && cost_on(K_SHOOT)) {   /* bow / slingshot: half an attack */
+        if ((ev & PEV_SHOT) && cost_on(K_SHOOT)) {   /* bow / slingshot / hookshot: half an attack */
             g_combat_hold = COMBAT_HOLD_FRAMES;
             spend(g_config.weapon_cost[0] * 0.5f);
         }
