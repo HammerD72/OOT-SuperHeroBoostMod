@@ -9,7 +9,7 @@ void stamina_default_config(StaminaConfig *c) {
     c->roll_cost = 10.0f;
     c->backflip_cost = 8.0f;
     c->sidestep_cost = 4.0f;
-    c->block_base_cost = 8.0f;
+    c->block_base_cost = 12.0f;
     c->block_cost_per_damage_heart = 1.0f;
     c->tired_damage = 0.5f;
     c->tired_speed = 0.75f;

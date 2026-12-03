@@ -96,14 +96,15 @@ int player_state_restarted(void);
 #define CLIMB_JUMP_COST 10.0f
 /* TEST: swimming costs stamina (set to 0 to turn it off) */
 #define SWIM_STAMINA 1
-#define SWIM_DRAIN_PER_SEC 1.0f
+#define SWIM_DRAIN_PER_SEC 0.5f
 #define SWIM_DASH_COST 5.0f
 #define SWIM_DASH_MERGE 4u       /* frames: two stroke signals this close together are one stroke */
 #define SWIM_STROKE_CYCLE 36u    /* frames: one visible stroke while the dash is kept going (about 0.6 s, from a capture) */
 #define SWIM_TIRED_SPEED 0.75f   /* out of stamina: the stick is scaled, so Link swims slower */
 #define CLIMB_JUMP_MERGE 4u      /* frames: two jump-start signals this close together are one jump */
 #define CLIMB_JUMP_CYCLE 20u     /* frames: a jump restarted by a press during a jump costs only after this long (one visible jump) */
-#define RUN_DRAIN_PER_SEC 7.0f
+#define RUN_DRAIN_PER_SEC 8.0f
+#define SHOT_COST 8.0f              /* bow / slingshot / hookshot / longshot shot (a sword swing is 8) */
 #define EXHAUST_RECOVER 15.0f
 #define REGEN_DELAY 0.8f             /* seconds without actions before refilling */
 #define COMBAT_REGEN_DELAY 1.8f      /* ... while in combat (an enemy is on the player or he just fought) */
@@ -518,9 +519,9 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
             g_combat_hold = COMBAT_HOLD_FRAMES;
             spend(g_config.sidestep_cost);
         }
-        if ((ev & PEV_SHOT) && cost_on(K_SHOOT)) {   /* bow / slingshot / hookshot: half an attack */
+        if ((ev & PEV_SHOT) && cost_on(K_SHOOT)) {   /* bow / slingshot / hookshot */
             g_combat_hold = COMBAT_HOLD_FRAMES;
-            spend(g_config.weapon_cost[0] * 0.5f);
+            spend(SHOT_COST);
         }
         if ((ev & PEV_BOOMERANG) && cost_on(K_ATTACK)) {
             g_combat_hold = COMBAT_HOLD_FRAMES;
