@@ -62,6 +62,12 @@ typedef struct {
     unsigned char hide_minimap;     /* hide the corner minimap while playing (the map screen still works) */
     unsigned char sprint_l3_toggle; /* sprint_l3: 0 sprint while L3 is held, 1 L3 turns the sprint on / off (it also
                                      * stops when stamina runs out or A is pressed) */
+    unsigned char hud_stamina_only; /* hide every HUD element the mod adds except the stamina ring / bar: the clock,
+                                     * rupee and collectible plates, the item buttons and their labels and the
+                                     * heart-piece count on the Minus map. The game's own HUD (hearts, magic,
+                                     * minimap ...) is not touched, the features keep working (the item buttons
+                                     * still fire and are still assigned from the pause menu) and the game's own
+                                     * item box comes back. Was trailing padding, so older apps write 0. */
 } ShbConfig;
 
 extern volatile ShbConfig g_shbcfg;

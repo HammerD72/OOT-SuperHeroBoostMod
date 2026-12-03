@@ -1,5 +1,5 @@
-/* manual shield: ZL toggles the lock-on camera, L holds the guard while it is
- * active and R3 cancels targeting.
+/* manual shield: ZL toggles the lock-on camera, L holds the guard (this fork: also without a target; MS_FREE_GUARD)
+ * (upstream: only while the lock-on camera is active) and R3 cancels targeting.
  *
  * Ported from the behaviour of REXCRAFT88's Manual Shield mod for the same game
  * build. The two halves are:
@@ -23,6 +23,8 @@ typedef unsigned char u8;
 #define MS_BTN_L   0x40ull
 #define MS_BTN_R3  0x20ull
 #define MS_BTN_ZL  0x100ull
+/* Fork option: L raises the shield without a target too (crouching guard, as in the original game). */
+#define MS_FREE_GUARD 0
 
 int player_dead(void);
 u64 player_get(void);
@@ -322,11 +324,12 @@ void manual_shield_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_re
     g_ms_dbg[1] = g_ms_held;
     g_ms_dbg[2] = g_ms_targeting;
 
-    /* L belongs to the manual shield only while Link is targeting or the shield is up (including its hit
-     * reactions); with no target it reaches the game and keeps its default function. */
+    /* Fork: L is the shield button in gameplay, with or without a target (MS_FREE_GUARD), so it never reaches
+     * the game there (its default L function is given up; the pause menu still gets it). Upstream: L belongs to
+     * the manual shield only while Link is targeting or the shield is up (including its hit reactions). */
     u32 toggle = g_ms_toggle_mode;
     u32 guard_active = g_ms_held != 0;
-    u32 own_l = ms && (ms_target_active() || guard_active || g_ms_last_allowed || g_ms_l_latch);
+    u32 own_l = ms && (MS_FREE_GUARD || ms_target_active() || guard_active || g_ms_last_allowed || g_ms_l_latch);
     /* An L press that started as ours stays ours until it is let go (letting go of the target while
      * holding L must not open the item selector halfway through the press). */
     g_ms_l_latch = (u8)(l && own_l);
@@ -470,7 +473,7 @@ void manual_shield_on_frame(void *scheduler) {
     u64 actor = rd(state, 0x18);
     if (!actor) return;
     g_ms_carrying = (u8)player_carrying(actor);
-    g_ms_held = (u8)(!g_ms_carrying && g_ms_l_raw && ms_target_active());
+    g_ms_held = (u8)(!g_ms_carrying && g_ms_l_raw && (MS_FREE_GUARD || ms_target_active()));
     u64 component = get_guard_component((void *)actor);
     if (!component) return;
 

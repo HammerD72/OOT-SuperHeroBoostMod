@@ -152,7 +152,9 @@ reads them every frame (`g_shbcfg`). **Fields are only appended at the end** (us
 | 70 | `manual_shield` | Manual shield checkbox |
 | 71 | `target_r3` | Swap ZL/R3 (target on R3; Toggle targeting recommended) |
 | 72 | `sprint_l3` | L3 (left stick click) sprint while pressed (injects A, roll suppressed) |
-| 73-75 | padding (struct alignment) | — |
+| 73-75 | `auto_target`, `switch_target`, `lang` | Controls / HUD language |
+| 76-78 | `no_magic_drop`, `hide_minimap`, `sprint_l3_toggle` | Difficulty / HUD / Controls |
+| 79 | `hud_stamina_only` | Stamina-only HUD (see [STAMINA-ONLY-HUD.md](STAMINA-ONLY-HUD.md)) |
 
 **Adding a new option:** field in `config.h` (taking bytes from `reserved`), default value in `config.c`, write in
 `installer.patch_config` (`f = magic + 16`), field in `installer.Settings`, flag in `main.cli`, control in `main.py`

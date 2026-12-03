@@ -117,6 +117,8 @@ def cli(argv) -> int:
     ap.add_argument("--no-heart-drop", action="store_true")
     ap.add_argument("--no-magic-drop", action="store_true", help="dropped magic jars become green rupees (romfs)")
     ap.add_argument("--hide-minimap", action="store_true", help="hide the minimap while playing")
+    ap.add_argument("--hud-stamina-only", action="store_true",
+                    help="hide the mod's HUD additions (plates, item buttons, labels) except the stamina ring / bar")
     ap.add_argument("--sprint-speed", type=int, default=None, help="sprint speed, percent (125 = default)")
     ap.add_argument("--rupees", action="store_true", help="always-visible rupee counter")
     ap.add_argument("--clock", action="store_true", help="always-visible clock")
@@ -227,6 +229,8 @@ def cli(argv) -> int:
         s.no_magic_drop = True
     if a.hide_minimap:
         s.hide_minimap = True
+    if a.hud_stamina_only:
+        s.hud_stamina_only = True
     if a.rupees:
         s.hud_rupees = True
     if a.clock:
@@ -423,6 +427,7 @@ def gui() -> None:
     nodrop = tk.BooleanVar(value=bool(cfg.get("no_heart_drop", False)))
     nmagic = tk.BooleanVar(value=bool(cfg.get("no_magic_drop", False)))
     hide_min = tk.BooleanVar(value=bool(cfg.get("hide_minimap", False)))
+    hud_min = tk.BooleanVar(value=bool(cfg.get("hud_stamina_only", False)))
     rupees = tk.BooleanVar(value=bool(cfg.get("hud_rupees", False)))
     CLOCK_MODES = ("off", "12", "24")
     _clock = cfg.get("clock_mode")
@@ -606,7 +611,7 @@ def gui() -> None:
                 hud_collectibles, hud_mode,
                 enemy_double, enemy_move, enemy_anim, enemy_attack, enemy_proj, boss_move, boss_anim,
                 great_fairy, farore_outdoor, mode,
-                combat, hp, dmg, speed, nodrop, nmagic, hide_min,
+                combat, hp, dmg, speed, nodrop, nmagic, hide_min, hud_min,
                 rupees, clock_mode, *costs.values()):
         var.trace_add("write", on_setting_change)
 
@@ -669,6 +674,7 @@ def gui() -> None:
                           **{k: costs[k].get() for k in KEYS},
                           enemy_hp=hp.get(), damage=dmg.get(), no_heart_drop=nodrop.get(),
                           no_magic_drop=nmagic.get(), hide_minimap=hide_min.get(),
+                          hud_stamina_only=hud_min.get(),
                           sprint_speed=speed.get(), hud_rupees=rupees.get(),
                           hud_clock=clock_mode.get() != "off", clock_24h=clock_mode.get() == "24")
 
@@ -698,6 +704,7 @@ def gui() -> None:
             "combat_only": combat.get(),
             "enemy_hp": hp.get(), "damage": dmg.get(), "no_heart_drop": nodrop.get(),
             "no_magic_drop": nmagic.get(), "hide_minimap": hide_min.get(),
+            "hud_stamina_only": hud_min.get(),
             "sprint_speed": speed.get(), "hud_rupees": rupees.get(),
             "clock_mode": clock_mode.get(),
             "hud_clock": clock_mode.get() != "off", "clock_24h": clock_mode.get() == "24",
@@ -1410,6 +1417,8 @@ def gui() -> None:
         label(body, L("hud_collectibles_desc"), size=9, color=DIM, bg=PANEL).pack(anchor="w", padx=(20, 0))
         check(body, L("hide_minimap"), hide_min).pack(anchor="w", pady=(8, 0))
         label(body, L("hide_minimap_desc"), size=9, color=DIM, bg=PANEL).pack(anchor="w", padx=(20, 0))
+        check(body, L("hud_stamina_only"), hud_min).pack(anchor="w", pady=(8, 0))
+        label(body, L("hud_stamina_only_desc"), size=9, color=DIM, bg=PANEL).pack(anchor="w", padx=(20, 0))
         label(body, L("hud_note"), size=9, color=DIM, bg=PANEL).pack(anchor="w", pady=(8, 0))
         build_game_prompts(parent)
 

@@ -47,3 +47,6 @@ app/payload/romfs_opts/
 Thumbs.db
 desktop.ini
 .venv/
+
+# local build script with this PC's paths
+build_local.ps1

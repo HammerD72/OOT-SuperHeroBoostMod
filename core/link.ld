@@ -47,6 +47,14 @@ SECTIONS
     set_text = 0x439520;
     WORLD_MGR = 0x4E7EAB0;
     GAMEDATA_MGR = 0x4E842A8;
+    /* Edge-to-Edge Ultrawide HUD (subsdk6) bridge: hook pointer it installs, and the HUD shift it publishes
+       (layout units; 660 at 3440x1440). Free bss in the stock game (the edge mod requires the hook slot to be 0). */
+    EDGE_HOOK = 0x4E9B020;
+    EDGE_SHIFT = 0x4E9B040;
+    MAIN_END = 0x4EA0000;
+    /* UI layout manager (pointer to it) and its pane lookup, as the edge mod uses them: layouts by murmur3 name */
+    LYT_MGR = 0x4C7E098;
+    lyt_find_pane = 0x43E1E0;   /* (layout, name) -> pane record (translate x/y at +0x6C/+0x70) */
     ATTENTION_SYS = 0x4E24B28;  /* AttentionSystem *: actor link of the lock-on target at +0xB68 (entry +0x70, id +0x78) */
     os_mutex_lock = 0x3C42460;  /* import stubs (GOT 0x4CBF3F8 / 0x4CBF400) */
     os_mutex_unlock = 0x3C42470;

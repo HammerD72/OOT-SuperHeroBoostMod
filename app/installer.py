@@ -108,6 +108,7 @@ class Settings:
     no_magic_drop: bool = False      # dropped magic jars become green rupees (romfs file)
     hide_minimap: bool = False       # hide the corner minimap while playing
     sprint_l3_toggle: bool = False   # sprint_l3: L3 turns the sprint on / off instead of holding it
+    hud_stamina_only: bool = False   # draw none of the mod's HUD additions except the stamina ring / bar
 
     def to_dict(self): return dict(self.__dict__)
 
@@ -457,6 +458,7 @@ def patch_config(nso: bytes, s: Settings) -> bytes:
                 b[f + 60] = int(s.no_magic_drop)        # struct 76: magic jars become rupees (romfs)
                 b[f + 61] = int(s.hide_minimap)         # struct 77: hide the corner minimap
                 b[f + 62] = int(s.sprint_l3_toggle)     # struct 78 (was padding): L3 sprint as a toggle
+                b[f + 63] = int(s.hud_stamina_only)     # struct 79 (was padding): stamina-only HUD
     return bytes(b)
 
 

@@ -353,6 +353,9 @@ def main() -> int:
     ap.add_argument("--base", default="0x4F88000", help="module base used with --compat")
     ap.add_argument("--no-lazy", action="store_true",
                     help="input wrappers without the lazy-binding check (ReLink build)")
+    ap.add_argument("--module-base", default=None,
+                    help="link the module at this main-relative address instead of 0x4F80000 (no other change): where "
+                         "the emulator loads subsdk9 when other mods' subsdk1-8 load before it, e.g. 0x4F83000")
     ap.add_argument("--slots", action="store_true",
                     help="hook the equip calls too (buttonMapping)")
     args = ap.parse_args()
@@ -365,6 +368,14 @@ def main() -> int:
         OUT.mkdir(parents=True, exist_ok=True)
         ls = (CORE_SRC / "link.ld").read_text().replace("__base = 0x4F80000;", f"__base = {BASE:#x};")
         LINK_SCRIPT = OUT / "link_compat.ld"
+        LINK_SCRIPT.write_text(ls)
+    if args.module_base and not args.compat:
+        BASE = int(args.module_base, 0)
+        OUT.mkdir(parents=True, exist_ok=True)
+        ls = (CORE_SRC / "link.ld").read_text().replace("__base = 0x4F80000;", f"__base = {BASE:#x};")
+        if f"__base = {BASE:#x};" not in ls:
+            raise SystemExit("core/link.ld: __base line not found")
+        LINK_SCRIPT = OUT / "link_base.ld"
         LINK_SCRIPT.write_text(ls)
     features = [f for f in args.features.split(",") if f]
     for f in features:
