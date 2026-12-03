@@ -84,6 +84,52 @@ void player_guard_event(u32 id) { g_guard_calls[id - 6]++; guard_hit(); }
 char g_guard_names[16][24];  /* diagnostic: every distinct state name that starts with "Guard" */
 u32 g_guard_n;
 static int g_in_spin;   /* the previous action state was already a spin (ChargeAttack -> ChargeAttackReverse) */
+
+/* ---- TEST: state-name log, save:/slot_00/shbnames.bin: every distinct body (0) / upper-body (1) state name in the
+ * order first seen, with the frame and how often it was entered. Written at most once a second, when it changed.
+ * Changes nothing the game sees. ---- */
+#define NAME_LOG 0   /* 1: write the log (diagnostic; found HookshotShoot) */
+typedef struct { void *h; } NlFile;
+typedef struct { int flags; } NlWriteOpt;
+extern u32 fs_create_file(const char *path, long long size);
+extern u32 fs_open_file(NlFile *out, const char *path, int mode);
+extern u32 fs_write_file(NlFile f, long long off, const void *buf, unsigned long long size, const NlWriteOpt *opt);
+extern u32 fs_set_file_size(NlFile f, long long size);
+extern void fs_close_file(NlFile f);
+typedef struct { char name[24]; u32 src, first, count, last; } NameLog;
+#define NL_N 256
+static struct { char magic[4]; u32 n; u32 pad[2]; NameLog e[NL_N]; } g_nl;
+static u32 g_nl_dirty, g_nl_written;
+static void nl_note(const char *n, u32 src) {
+    if (!NAME_LOG || !n[0]) return;
+    u32 f = hud_frame_count();
+    for (u32 k = 0; k < g_nl.n; k++) {
+        NameLog *e = &g_nl.e[k];
+        int same = e->src == src;
+        for (int i = 0; i < 24 && same; i++) { if (e->name[i] != n[i]) same = 0; if (!n[i]) break; }
+        if (same) { e->count++; e->last = f; g_nl_dirty = 1; return; }
+    }
+    if (g_nl.n >= NL_N) return;
+    NameLog *e = &g_nl.e[g_nl.n++];
+    for (int i = 0; i < 24; i++) e->name[i] = n[i];
+    e->src = src; e->first = f; e->last = f; e->count = 1;
+    g_nl_dirty = 1;
+}
+static void nl_flush(void) {
+    u32 f = hud_frame_count();
+    if (!NAME_LOG || !g_nl_dirty || f - g_nl_written < 60u) return;
+    NlFile h = {0};
+    long long size = (long long)sizeof g_nl;
+    fs_create_file("save:/slot_00/shbnames.bin", size);
+    if (fs_open_file(&h, "save:/slot_00/shbnames.bin", 2 | 4)) return;
+    NlWriteOpt opt = {1};
+    g_nl.magic[0] = 'S'; g_nl.magic[1] = 'H'; g_nl.magic[2] = 'B'; g_nl.magic[3] = 'N';
+    fs_set_file_size(h, size);
+    fs_write_file(h, 0, &g_nl, sizeof g_nl, &opt);
+    fs_close_file(h);
+    g_nl_dirty = 0;
+    g_nl_written = f;
+}
 static u32 g_hook_frame;   /* frame of the last hookshot / longshot shot that counted (0 = none) */
 #define HOOK_SHOT_GAP 30u  /* frames: Hook_Shoot* states this close together (body and upper-body names, the
                             * shield-guard variants) are one shot */
@@ -98,7 +144,9 @@ static void classify(const char *n) {
     else if (eq(n, "Rolling")) { g_pending |= PEV_ROLL; g_ev[0]++; }
     else if (starts(n, "CutHammer")) { g_pending |= PEV_HAMMER; g_ev[2]++; }
     else if (starts(n, "BowShoot") || starts(n, "SlingShoot") || starts(n, "SlingshotShoot")) { g_pending |= PEV_SHOT; g_ev[4]++; }
-    else if (starts(n, "Hook_Shoot")) {   /* hookshot / longshot fired: costs like a shot */
+    else if (starts(n, "HookshotShoot") || starts(n, "LongshotShoot") ||
+             (has_word(n, "Hook") && (has_word(n, "Shoot") || has_word(n, "Shot") || has_word(n, "Fire")))) {
+        /* hookshot / longshot fired (body state HookshotShoot): costs like a shot */
         u32 f = hud_frame_count();
         if (!g_hook_frame || f - g_hook_frame >= HOOK_SHOT_GAP) { g_pending |= PEV_SHOT; g_ev[4]++; }
         g_hook_frame = f ? f : 1;
@@ -325,6 +373,7 @@ void player_track(u64 actor) {
         if (!eq(g_cur2, g_prev2)) {
             for (int i = 0; i < 24; i++) g_prev2[i] = g_cur2[i];
             classify(g_cur2);
+            nl_note(g_cur2, 1);
         }
     }
     if (melee_state(g_cur)) g_melee_frame = nowf ? nowf : 1;
@@ -332,6 +381,7 @@ void player_track(u64 actor) {
     if (!eq(g_cur, g_prev)) {
         for (int i = 0; i < 24; i++) g_prev[i] = g_cur[i];
         classify(g_cur);
+        nl_note(g_cur, 0);
         g_in_spin = starts(g_cur, "ChargeAttack");
         /* log first distinct names seen (diagnostic) */
         int known = 0;
@@ -341,6 +391,7 @@ void player_track(u64 actor) {
             for (int i = 0; i < 24; i++) g_names_seen[g_names_n][i] = g_cur[i];
         }
     }
+    nl_flush();
 }
 
 u64 player_get(void) { return g_player_comp == 1 ? 0 : g_player_comp; }
