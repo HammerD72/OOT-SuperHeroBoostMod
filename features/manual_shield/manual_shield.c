@@ -25,6 +25,9 @@ typedef unsigned char u8;
 #define MS_BTN_ZL  0x100ull
 /* Fork option: L raises the shield without a target too (crouching guard, as in the original game). */
 #define MS_FREE_GUARD 0
+/* features/stamina (fork): exhausted, the shield cannot be raised and a raised one comes down (absent: never) */
+int stamina_guard_blocked(void) __attribute__((weak));
+static int ms_tired(void) { return stamina_guard_blocked && stamina_guard_blocked(); }
 
 int player_dead(void);
 u64 player_get(void);
@@ -473,7 +476,7 @@ void manual_shield_on_frame(void *scheduler) {
     u64 actor = rd(state, 0x18);
     if (!actor) return;
     g_ms_carrying = (u8)player_carrying(actor);
-    g_ms_held = (u8)(!g_ms_carrying && g_ms_l_raw && (MS_FREE_GUARD || ms_target_active()));
+    g_ms_held = (u8)(!g_ms_carrying && g_ms_l_raw && (MS_FREE_GUARD || ms_target_active()) && !ms_tired());
     u64 component = get_guard_component((void *)actor);
     if (!component) return;
 
@@ -486,8 +489,8 @@ void manual_shield_on_frame(void *scheduler) {
     /* Without the manual shield the guard stays the game's own: no flags, no setter, nothing drawn. */
     if (!ms) { g_ms_held = 0; g_ms_last_allowed = 0; return; }
 
-    /* The option is standalone: no stamina gate (the stamina feature still
-     * charges its own held/hit costs if it is enabled). */
+    /* Stamina gate (fork): exhausted, g_ms_held is 0 above, so the guard is not allowed and the native guard flag
+     * is cleared below (a raised shield comes down). The stamina feature also charges its own held/hit costs. */
     u32 held = g_ms_held != 0;
     u32 alive = ms_gameplay_state();
     u32 allowed = iface && held && alive && !guard_busy(iface, state);

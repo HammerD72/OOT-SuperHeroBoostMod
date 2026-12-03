@@ -12,7 +12,9 @@
  *  - X (jump): costs stamina.
  *  Exhausted (empty, until it refills completely): the evasive actions are blocked (roll, jump, backflip, sidestep,
  *  sprint), and sword attacks stay available but play at FATIGUE_RATE speed and deal FATIGUE_DAMAGE of their damage
- *  (core/player.c applies both through stamina_fatigued()). Running, items and the shield are not limited.
+ *  (core/player.c applies both through stamina_fatigued()). Link also moves at TIRED_MOVE_SPEED on the ground and the
+ *  shield cannot be raised (features/manual_shield asks stamina_guard_blocked(); a raised shield comes down). Items
+ *  are not limited.
  * Values are placeholders (stamina_default_config + the constants below).
  */
 
@@ -23,23 +25,35 @@ u32 player_take_events(void);
 u32 player_guard_seq(void);
 static u32 g_guard_seen, g_inactive_since;
 static volatile u32 g_sprint_a;   /* A held and not taken away by the stamina rules (last input read) */
+static volatile u32 g_tired;      /* exhausted and the costly actions are locked (the input filter's lock) */
+#define TIRED_MOVE_SPEED 0.75f    /* exhausted: Link's ground speed is scaled by this (walking and running) */
 
 /* Ground-movement hook (main+0x9352F0, x0 player, x1 direction, s0 speed). Only the player's own call (it returns to
  * main+0x934994) is touched: while A (or L3, when enabled) is held his speed is multiplied by the sprint setting, as
- * the game's own sprint is "A held while moving". Rolling, swimming and climbing do not go through this call. */
+ * the game's own sprint is "A held while moving", and while exhausted by TIRED_MOVE_SPEED. Rolling, swimming and
+ * climbing do not go through this call (swimming is slowed through the stick instead). */
 extern char MAIN_SCHED_VT[];
-u32 g_speed_dbg[2];   /* calls from the player's site, calls boosted */
+u32 g_speed_dbg[2];   /* calls from the player's site, calls changed */
 void stamina_speed_hook(void *regs) {
     unsigned pct = g_shbcfg.sprint_speed_pct;
-    if (pct == 100 || pct < 50 || pct > 400) return;
+    int boost = pct != 100 && pct >= 50 && pct <= 400;
+    u32 tired = g_tired;
+    if (!boost && !tired) return;
     u64 base = (u64)MAIN_SCHED_VT - 0x4B05318ull;
     u64 lr = *(u64 *)((unsigned char *)regs + 0x08);   /* saved x30 = return address of this call */
     if (lr != base + 0x934994ull) return;
     g_speed_dbg[0]++;
-    if (!g_sprint_a) return;
+    float k = tired ? TIRED_MOVE_SPEED : 1.0f;
+    if (boost && g_sprint_a) k = k * (float)pct / 100.0f;
+    if (k == 1.0f) return;
     float *s0 = (float *)((unsigned char *)regs + 0xB0);   /* saved d0: the speed argument */
-    *s0 = *s0 * (float)pct / 100.0f;
+    *s0 = *s0 * k;
     g_speed_dbg[1]++;
+}
+/* features/manual_shield: no guard while exhausted (combat-only presets: in combat), where blocking costs stamina */
+int stamina_guard_blocked(void) {
+    unsigned p = g_shbcfg.preset;
+    return g_tired && (p == 2 ? 0 : p == 3 ? g_shbcfg.cost_block : 1);
 }
 int player_state_is(const char *name);
 int player_state_starts(const char *prefix);
@@ -365,12 +379,14 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
         g_l3_neutral = 0;
         player_take_events();
         g_fatigue = 0;
+        g_tired = 0;
         hud_set_tired(0);
         hud_set_stamina(g_stamina.stamina, g_stamina.cap, 0.0f);
         return;
     }
     if (!g_shbcfg.stamina_enabled) {   /* stamina system switched off in the config */
         g_fatigue = 0;
+        g_tired = 0;
         u64 b = hid_merge_buttons(&view);
         l3_inject_a(&view, b, stick_mag2(&view) > STICK_MOVE2);
         g_sprint_a = ((b & BTN_A) || l3_sprint(b)) != 0;
@@ -418,6 +434,7 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
         if (!g_inactive_since) g_inactive_since = now ? now : 1;
         if (now - g_inactive_since > 60u) g_guard_seen = player_guard_seq();
         g_combat_hold = 0;
+        g_tired = 0;   /* no slow-down or shield block in scripted scenes */
         hud_set_tired(0);
         hud_set_stamina(g_stamina.stamina, g_stamina.cap, 0.0f);
         return;
@@ -582,7 +599,8 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
     unsigned preset = g_shbcfg.preset;
     int lock = g_exhausted;                       /* exhausted (yellow): the costly actions are blocked */
     if (combat_only_mode() && !player_in_combat()) lock = 0;
-    /* Exhausted: only the evasive actions are blocked (no forced walk; sword, items and shield stay). */
+    /* Exhausted: the evasive actions are blocked (no forced walk: Link is slowed to TIRED_MOVE_SPEED instead, and
+     * the shield is held back by features/manual_shield; sword and items stay). */
     if (lock) {
         if (preset == 2) strip |= evasive_mask(0, 1, moving);   /* sprint only: no sprinting / rolling (A) */
         else if (preset == 3)                                     /* advanced: only what costs */
@@ -594,6 +612,7 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
     /* Dialogues, shops and other events (Evt* states) choose with the stick and confirm with A / B: never filtered. */
     if (player_state_starts("Evt")) { strip = 0; lock = 0; }
     g_fatigue = lock && attack_costs();
+    g_tired = (u32)lock;
     g_sprint_a = sprint_held && !(strip & BTN_A);
     if (strip) {
         for (u32 i = 0; i < count; i++) {

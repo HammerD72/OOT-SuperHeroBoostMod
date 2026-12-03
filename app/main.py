@@ -422,7 +422,7 @@ def gui() -> None:
     MULT = (100, 150, 200, 300)
     hp = tk.IntVar(value=cfg.get("enemy_hp", 100) if cfg.get("enemy_hp", 100) in MULT else 100)
     dmg = tk.IntVar(value=cfg.get("damage", 100) if cfg.get("damage", 100) in MULT else 100)
-    SPEEDS = (100, 125, 150, 175, 200, 250, 300)
+    SPEEDS = (100, 125, 133, 150, 175, 200, 250, 300)
     speed = tk.IntVar(value=cfg.get("sprint_speed", 125) if cfg.get("sprint_speed", 125) in SPEEDS else 125)
     nodrop = tk.BooleanVar(value=bool(cfg.get("no_heart_drop", False)))
     nmagic = tk.BooleanVar(value=bool(cfg.get("no_magic_drop", False)))
