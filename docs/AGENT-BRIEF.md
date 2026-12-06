@@ -4,7 +4,7 @@ Condensed from `README.md`, `docs/GUIA-DESARROLLO.md`, `docs/LONGSHOT.md` and `d
 Read this before touching `core/` or `features/`; go to those files for the full detail and addresses.
 
 Game: **Ocarina of Time remake**, Switch 2, update **v131072**, `main` Build ID
-`E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348`. Release **0.9.0**.
+`E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348`. Release **0.9.3**.
 
 ## 1. What the mod is
 
@@ -71,8 +71,18 @@ fields at `magic + 16`. The mod reads it every frame (`g_shbcfg`). **Append fiel
 target swap, L3 sprint, language — the table is in `docs/GUIA-DESARROLLO.md` §3.3.
 
 **Adding an option** touches six places: `config.h` field, default in `config.c`, write in
-`app/installer.patch_config`, field in `installer.Settings`, CLI flag in `app/main.py`, control + `cfg` entry in
-`main.py`, and texts in `app/i18n.py` for the six languages (`en es pt fr de it`).
+`app/installer.patch_config`, field in `installer.Settings`, CLI flag in `app-legacy/main.py`, control + `cfg` entry in
+`main.py`, and texts in `app-legacy/i18n.py` for the six languages (`en es pt fr de it`).
+
+## 4.1 Time: a frame is not a millisecond
+
+`core/clock.c` reads `CNTPCT_EL0` once per rendered frame (from `hud_frame`) and gives the features the real
+frame duration: `shb_dt_frame()` for a duration in seconds, `shb_frames(n)` to turn a threshold written in 60 Hz
+frames into the frames the game is actually running at (`shb_frames(18)` is 0.3 s at any rate; at 60 fps it
+returns exactly 18). The rate comes from `CNTFRQ_EL0` — 19.2 MHz on the console, **31.25 MHz in Fritchii**, so a
+hard-coded 19.2 makes every duration 63% off there — with 19.2 MHz as the fallback. If the counter is missing or
+implausible, every helper returns the old 1/60-per-frame value and the module behaves as before.
+`g_clock_dbg` = `{ok, last frame us, accumulated ms, cntfrq kHz, fps}`; read it live to see the rate.
 
 ## 5. Features (where the logic lives)
 
@@ -84,6 +94,11 @@ target swap, L3 sprint, language — the table is in `docs/GUIA-DESARROLLO.md` �
   stick for two frames so the press lands as "hold A then move" and never rolls.
 - **Enemy health / damage taken** — `core/player.c`; enemy = actor whose life resource is `Enemy_*`; life at
   `+0x1C10` (current) / `+0x1C18` (max), s32 at `+8`.
+- **Enemy / boss health bars (beta)** — `core/enemybar.c` (the enemy table, the boss name keys, the fallback heights)
+  and the drawing in `core/hud.c`: a red bar over each normal enemy's head, at its body height `actor+0x3C8`, placed with
+  the camera view matrix; a dungeon boss instead gets the wide on-screen bar with its name. Two config bytes,
+  `enemy_bars` (struct 101) and `boss_bar` (102). The engine does not update every actor every frame, so the table
+  persists (~10 frames per row) — see RE-NOTES "Enemy and boss health bars".
 - **Songbook** — `features/songbook/`. Hooks ocarina enter/leave for the context, reads selected song `+0x22C`
   and learned flags `+0x264+idx`, then **injects native note buttons** (L/R/A/Y/X) through the input hook. The
   game's own matcher recognises the melody, so sound, animation and effect are stock. Learned songs only.
@@ -92,12 +107,20 @@ target swap, L3 sprint, language — the table is in `docs/GUIA-DESARROLLO.md` �
   R3. Guard uses the stock locomotion path: the feature only decides whether it is allowed.
 - **Controls** — `features/controls/`: ZL↔R3 swap, L3 sprint. Runs **before** manual shield and stamina so they
   see the swapped buttons.
-- **Button mapping** — `features/button_mapping/`: own B/L/R/ZR item buttons, per-age, per-save. The game keeps
+- **Button mapping** — `features/button_mapping/` + `core/remap.c`: the remap of every button (`ShbConfig.bm_role`,
+  needs `ShbConfig.button_mapping`) and, as a second switch, its item side: own B/L/R/ZR item buttons, per-age,
+  per-save (`ShbConfig.hud_custom_items`, `remap_items()`). The game keeps
   the item box (ZR) in `PlayerStatus.AssignableItem.Child/Adult`; assignments persist in the mod's own
   `slot_NN/ootmaster.bin` written when the game opens `progress.sav` (hook on `nn::fs::OpenFile`).
+  Without the item side `remap_apply()` lets an item role's press through untouched and `core/hud.c` appends no
+  button parts (`PART_TOT`), so the game's own item HUD and item logic run as stock.
   Quantities come from `PouchData.<item>.StockNum` (Int table, live value `+0x1C`), allowlisted by stackable item.
 - **Quick select** — `features/quick_select/`: D-pad down = Iron/Hover boots, up = Lens/mask. Writes the
   GameData `Equip*` String64 **value and copy** (`+0x74` and `+0xC4`) — value alone only changes the menu icon.
+- **In-game menu** — `features/ingame_menu/`. - and R3 together open a settings menu drawn by the module (CPU-painted,
+  copied onto the game's HDR buffer through a wrapped NVN `SetRenderTargets`, hook id 24 at `main+0x129E290`). Pages: the
+  button table with each role's options, the HUD, the gameplay. It edits `g_shbcfg` live and saves itself to
+  `save:/shbmenu.bin`; the configurator's install wins when its block differs. See RE-NOTES "In-game menu".
 - **HUD** — `core/hud.c`: stamina ring (~230 picture panes) or the segmented bar under the magic gauge, clock,
   rupee counter, collectible counter, minimap hiding. See §6.
 - **romfs options** — no heart drops / no magic jars (`DropGlobalParam.HpActor`/`MpActor` → green rupee, both at

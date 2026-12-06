@@ -23,6 +23,22 @@ its configured `LoadDir` (see the `load_directory` entry in `qt-config.ini`).
   config block at `0x84FB2010`. `hos_image.c` leaves subsdk9 out of the DT_INIT list (init 0), which is fine: the
   hooks enter its code directly.
 - Installing means rebuilding (`nx2/make_game.py --update`), not copying files. See [LONGSHOT.md](LONGSHOT.md).
+- **A rebuilt module needs its hooks re-applied to `main`, or the game jumps into the middle of a function.** The
+  branches live in `.longshot_exefs/main` and hard-code each hook symbol's address; `rebuild --mode recompile`
+  compiles whatever `main` holds and does not patch it. Any code change can move a function (measured with the kset
+  guard below: 23 of the 49 sites, targets up to 0x100 bytes away), and the rebuilt game then runs something else
+  entirely — in that build a null read in `BaseProcExecutor` (guest 0, LR inside `subsdk9`) that looked like a
+  brand-new bug. After building a module, write the new `ours.ips` into `main` (records at `offset + 4`: the text
+  starts at file `0x104`) before rebuilding, or use `rebuild --mode install`, which stages `main`, the module and the
+  settings first.
+- **`kset_refresh`'s save-slot guard was too loose for Longshot + HylianSurvivors (Nov 24).** With HylianSurvivors'
+  romfs installed, one slot of the GameData manager's save-image array (`mgr+0xE00 + i*0x80`) holds
+  `0x114a7366a43` (1.1 TB: past Longshot's 1 TB heap, inside the module's 6 TB `vptr` window), and the magic read
+  faulted — `exception 0xc0000005 (read 0x1114a7366a43, guest 0x114a7366a43)`, thread `BaseProcExecutor`, guest
+  LR `0x84FA60B0` = `hud_on_code+0x358`, the `bl kset_refresh` at `0x84FA60AC`. The extra `1` in the read address
+  is Longshot's 16 TB host offset. `kset_slot()` now demands word alignment and a slot within 16 GB of the manager
+  (a save image is a heap object next to it), and the odd garbage fails the first gate. Turning the collectibles
+  counter off avoids the walk, but the guard is the fix.
 - HUD crash on a map load (HyruleField_Child): `hud_frame → plates_update → name_index` dereferenced a name pointer
   (`0x6a4cff8b47b`) from a game layout that was being rebuilt (guest LR `0x84FA6D24`). Fixed by range-checking the
   name-table entries in `name_index`/`pane_record`. (An extra HUD-init gate was tried and removed: it could leave the
@@ -224,7 +240,7 @@ Consequence: only site 3 sees gameplay input. The four item-button slot sites
   507x80 with a chevron on the left end; each is drawn twice (second copy mirrored, scale x = -1) so both ends get
   the chevron. Rupee icon = Nt_RupeeIconNew_00. Sun = Circle64_00 + 8 rotated White8_00_BC4L rays; moon = two
   Circle64_00 (crescent). All live in Common.Product.100.Nin_Ounce_NVN2.bntx.zs (no sun/moon texture exists there,
-  nor in the title or notes resources). A third-party HUD mod draws its sun the same way (32 small panes).
+  nor in the title or notes resources).
 - Materials: root+0x130 = {u64 *materials, count, stride}. Picture/text-list entry (+0x40 table) +0x14 = material
   index. A textured material starts with a sampler list {ptr, count}; sampler = {u32 flags, pad, u64 texture name}.
   Textures resolve by name at layout build, so a deep copy of a textured material (P_SubItemBg_00 uses #31,
@@ -323,6 +339,25 @@ Both mods are generated from the user's own dump by `tools/make_enemy_opts.py`; 
   `System/Resource/ResourceSizeTable...rsizetable.zs` is patched by CRC32 (`binascii.crc32` of the
   path without `.zs`) to the new uncompressed size. When the buttonMapping payload exists, the enemy table starts
   from that one so it keeps the bigger UI budget (the installed enemy table overwrites it).
+- **Hyrule Field crows (Nov 25)**: doubling `Enemy_Guey_HyruleField_Adult`'s `AutoPlacementMgrParam` (15 -> 30 at once)
+  crashed Longshot when leaving Lon Lon Ranch with Epona: null entry in the engine's actor-handle pool (`main+0x3294394`
+  calling `0x399ca0` with x0 = 0). Found by bisecting the SHB romfs with override mods; a cap of 20 crashed too. The
+  generator now leaves that file alone (`AUTOPLACE_SKIP`). The other crow files (DesertColossus, LakeHylia) are still doubled
+  and untested.
+- **Crow flocks and the crashes (Nov 25, fixed)**: the crashes in Hyrule Field (leaving Lon Lon Ranch with Epona, and random
+  ones later) all had the same guest stack (`main+0x3294394` -> `0x399ca0` with x0 = 0: a null entry in the engine's
+  actor-handle pool). Not the Stalchildren (their doubling was removed and then put back: the crash stayed), not the Banc
+  clones (removing all 103 did not help). Restoring only the AutoPlacement files of the crow flocks (`Enemy_Guay_*`,
+  `Enemy_Guey_*`: 15 -> 30 at once) fixed it, so the generator no longer touches any of them (`AUTOPLACE_SKIP`). The
+  Banc clones of `Enemy_Guay_Fixed` and the crow packs are still scaled/duplicated as before.
+- **Reward swap (Nov 25, `make_great_fairy_opts.py`, rides with the Great Fairy option)**: the poe buyer's 500-point
+  reward is `Event329` of `Npc_Hylia_048_BottleShop` (`GetInEvent_Poeshop`, `ActorName: Item_Bottle`; the 1,000-point one is
+  `Event330`, `Obj_Rupee_Gold`) -> `Item_Arrow_Ice`; the Gerudo Training Ground Ice Arrows chest (`Obj_TBox_A_02`,
+  `Drop__DropActor`, `GetEventName SubEvent_GetIceArrow_OpenTBox`) -> `Item_Bottle`. Files read back identical to the game's
+  apart from those two strings. NOT played through in game: no bottle chest exists in any other Banc, so whether a chest
+  hands out `Item_Bottle` is unproven.
+  The duplicated-enemies option edits the same dungeon file, so `romfs_opts/great_fairy_double/` holds the chest change on top of the
+  clones; the installers (Rust `romfs.rs`, Python `installer.py`/`recomp.py`/`rekarina.py`) copy it last when both options are on.
 - **Speed levels**: `Pack/Actor/Enemy_*.pack.zs` scales `BSA/MovementParam` (`Walk/Run/Dash/Escape/Special/Strafe/
   LiftWalk/WalkBackwards`) by the chosen factor, and divides `GameBalance/AttackInterval/*` plus the explicit
   `ActionSeqContainer` cooldown fields. `AttackIntervalRatio` is **not** touched: it multiplies the
@@ -351,6 +386,10 @@ Both mods are generated from the user's own dump by `tools/make_enemy_opts.py`; 
   pauses shorter than 60 frames; GuardFailHit (the hit went through) no longer counts.
 - Enemy health: works (g_hp_log). Small enemies with MaxLife 1 scale to 3; the large enemy with MaxLife 6 only takes
   damage on its root (IsHeadshotOnlyDamage, bone Tail_1). The starting sword has EquipmentPerformance 1.
+- Both multipliers are a plain percentage the module does the maths on (`enemy_hp_pct`, `damage_taken_pct`: u16,
+  no cap in `enemy_scale` / `hp_mul` / the damage share), so the app's ladder is the only limit: it now runs
+  ×1, ×1.5, ×2, ×2.5, ×3, ×4, ×5, ×6 (600 %) in both apps, and ×6 was read back from a running module
+  (`SHBCFG01+26` = 600, `+28` = 600) with the game in gameplay.
 - Stamina refill wait: 0.8 s, 1.8 s in combat, 2.5 s after exhaustion.
 
 ## Great Fairy rewards and Farore's Wind outdoors (Nov 14)
@@ -390,9 +429,13 @@ Both mods are generated from the user's own dump by `tools/make_enemy_opts.py`; 
   `hud.c` caches the key array, binary-searches it per Skulltula and also remembers pickups seen this session,
   so a new token counts at once and still counts after the reload.
 - Heart pieces: `HeartPieceAnchor` actors with `Dynamic.HeartPieceAnchor_GameDataPath` name a Bool flag
-  (e.g. `DeathMountain_Enemy_Scrub_Business_HeartPiece_01`); 21 anchors / 16 unique flags. Several
-  `Obj_Heart_Piece` actors have anchors with no path (chest/minigame pieces), so the counter currently covers
-  only the map-anchored pieces. The rest would need the chest/scene flag source.
+  (e.g. `DeathMountain_Enemy_Scrub_Business_HeartPiece_01`); 21 anchors / 16 unique flags. World
+  `Obj_Heart_Piece` actors count by actor hash in the key set. Chests whose `Dynamic.Drop__DropActor` is
+  `Obj_Heart_Piece` (10 in the Bancs: Gerudo Fortress/Valley, Graveyard, Dampe race, Hyrule Field, Market minigame,
+  Zora's Domain) record their opening in the Bool `IsTreasureBoxOpen.<actor Hash>` (name found by hashing; 7 distinct
+  hashes exist in the Bool table). Before this they were missing from the area total, so an area whose only piece
+  was a chest read 0/0 after picking it up. Not verified in game: the table was rebuilt and the module builds, the
+  live run did not reach gameplay.
 - `tools/make_collectibles.py` scans the Bancs and writes `build/collectibles_data.h` (43 Banc names,
   135 Bool indexes + the 135 aligned 64-bit actor hashes) before the core build; `hud.c` includes it and reads
   the Bool table and the save key set live. If the dump is missing it writes an empty table and the plate stays
@@ -457,10 +500,20 @@ Both mods are generated from the user's own dump by `tools/make_enemy_opts.py`; 
   already reads `layout + 0xF8 -> UIL resource -> +0x18` (the asset name); the left of the layout, `layout + 0xB0`,
   is its frame (the PlayerStatus layout uses the same field). The first `MapMenu_00` part instantiation gives the
   minimap layout.
-- While playing (PlayerStatus frame `+0x1A4` bit `0x20000`) the option zeroes the scale of `N_MiniMap_00`,
-  `N_MiniMapCap_00`, `N_Common_00` (player arrow and map icons), `N_MapIcon_00`, `P_MiniMapFrame_00` and
-  `N_WorldMap_00`. The map screen (the bit clear) is not touched. Diagnostics: `g_minimap_dbg[0]` = frame,
-  `[1]`/`[2]` = the first two pane records.
+- While playing (PlayerStatus frame `+0x1A4` bit `0x20000`) the option **moves** `N_MiniMap_00`, `N_MiniMapCap_00`,
+  `N_Common_00` (player arrow and map icons), `N_MapIcon_00`, `P_MiniMapFrame_00` and `N_WorldMap_00` down out of the
+  screen (`+0x70`, position only, `-4000`: negative y goes down, the same sign the guide bar uses) and puts their
+  saved y back the frame a menu covers the game.
+- **The scale must not be touched here.** Zeroing it (`+0x60`/`+0x64`) is what the option did until Nov 24: it hid
+  the corner map, but the map screen draws with *these same pane records* and the game does not restore their scale
+  when it opens, so the map screen came up with no map at all - the player reported exactly that. The y is written
+  back the moment the game reports a menu (so before the map screen draws) and only the position moves while
+  playing. Judged in game: the corner map is gone and nothing else changes; the map screen was not re-photographed
+  after the change (the option is off by default and needs a capture with it on both ways).
+- The layout is re-bound when the captured frame changes (an area load rebuilds it), and the saved y is taken at
+  that moment only, so the game's own transform during the map screen never becomes the restore value.
+- Diagnostics: `g_minimap_dbg[0]` = frame, `[1]`/`[2]` = the first two pane records, `[3]` = 1 while the map is
+  moved out. `g_shbcfg + 77` is the option's byte (write it live to compare on/off).
 
 ## Magic jar drops (Nov 17)
 
@@ -473,9 +526,8 @@ Both mods are generated from the user's own dump by `tools/make_enemy_opts.py`; 
 
 - The game's button glyphs (A B X Y L R ZL ZR = U+E040..U+E047) live in
   `Font2/Scalable/External.Nin_Ounce_NVN2.bfotf.zs`: zstd with the game dictionary (`zs.zsdic`) over an 8-byte
-  header (`w0 = 0x18029A7F ^ key`, `w1` carries the unpacked size) and an XOR-obfuscated OTF (`OTTO`). The
-  community PlayStation layout (GameBanana 737074) changes 18 charstrings and its OTF is 15632 bytes against the
-  vanilla 14560.
+  header (`w0 = 0x18029A7F ^ key`, `w1` carries the unpacked size) and an XOR-obfuscated OTF (`OTTO`). A
+  font that replaces the button glyphs with the community layout's is 15632 bytes unpacked against the vanilla 14560.
 - **The loader (Owl, inside the system NSS) aborts with a null call when the unpacked OTF is too big**, not when a
   glyph is wrong: `Unmapped Read64 @ 0x0` at `Owl.nss+0xA7F6EC`, then `pc 0x4`. The crash happens while the
   resource loader is reading the `Font2/S...` path (R06/R07 hold that string), ~15 s into boot.
@@ -598,7 +650,7 @@ Both mods are generated from the user's own dump by `tools/make_enemy_opts.py`; 
   `tools/make_gamecube_buttons.py`, which needs the game's UI zstd dictionary (`SHB_ROMFS` or
   `SHB_UI_DICTIONARY`) because it decompresses the stock `OotBtnS_*` BNTX files as templates.
 - The System tab's Basic Controls diagram lives in `UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.bntx.zs`:
-  a 244,460,000-byte BNTX compressed to 64,862,732 bytes. `app/gamecube.py` decompresses it, verifies the sha256 of
+  a 244,460,000-byte BNTX compressed to 64,862,732 bytes. `app-legacy/gamecube.py` decompresses it, verifies the sha256 of
   the three textures it replaces (two `Controller_Pro` half-diagrams and one more), patches them in place and
   recompresses at level 6 (72,937,387 bytes, ~10 s). No dictionary is needed to read or write that file.
 - An emulator install has no romfs dump on disk, so `prepare_gamecube_layout()` turns a missing/unsupported atlas
@@ -634,3 +686,343 @@ Both mods are generated from the user's own dump by `tools/make_enemy_opts.py`; 
 - Checked live in the emulator: 150/150 -> controls group (1740, -540), counters (-1740, 540); 60/60 -> (1848, 432) /
   (-1848, -432); installed through the CLI at 130/80 the module applied it from the first frame; the pause menu is
   unaffected. At 150% the wide counter row reaches the minimap's left edge.
+
+## A Longshot crash at the intro: writing into save:/ (Nov 23)
+
+- Report from a player (Longshot v3.1.1, 23 s uptime, map "Title and intro"): `0xc0000005` read in thread
+  `SceneLowPriority` at `longshot.exe+0x1927c87e`, right after `gmd::SaveDataMgr: fs: save: published 2 files` and
+  after the intro movie ended (there `nn::movie::Finalize` is an unimplemented import). Without the mod it does not
+  happen, per the reporter.
+- Reading the guest dump: `main` is at `0x80020000` on Longshot **and** in the emulator, so `0x80794090` is
+  `main+0x774090` (the bytes match stock `main`: no hook of ours is there). What matters is `x20 = 0x80794090`, i.e.
+  a **code address used as an object pointer**: `main+0x7740f8` is `ldr x8,[x0]; ldr x8,[x8,#0x30]; blr x8`, so it
+  read the "vtable" out of instruction bytes (`x8 = 0xb5000235f9413e75`) and faulted. The enclosing function
+  (`main+0x773660`) is a refcounted release (`ldadd -1`, destroy at 0) of an entry in a handle table
+  (`[[main+0x4c82d60]] + 0x9f8`, stride 0x28): a half-built object being released.
+- The mod was the only extra code writing into the save volume at that moment: `dbg_tick()`
+  (`features/button_mapping/button_mapping.c`) ran on every input read and every 600 reads did
+  `fs_create_file` + `fs_write_file` of `save:/slot_00/shbdebug.bin` (plus one dump per `progress.sav` open). It had
+  left 23 of those files across the save folders of the test emulator. That machine ran the intro uncapped (log:
+  1200 presents at 200 fps, `frame_rate_cap=0`, `vsync=0`), so the frame-counted timer fired every ~3 s instead of
+  10 s — inside `gmd::SaveDataMgr`'s commit window. Timing, not a bad pointer of ours.
+- Fix: the dump is a **test build only**. `build_core.py --debug-dump` defines `SHB_DBG_DUMP`; a release module has
+  no `SHBDBG01`/`shbdebug` strings and creates no files. Verified in the emulator: boot, save load, HUD live at
+  frame 5400, and every stale `shbdebug.bin` in `user/nand/user/save` kept its mtime.
+- Not proven: that the race caused that crash. It is the only mod-side I/O in the window and the stack shows a
+  corrupt object being released, but reproducing it needs the 200 fps timing.
+- The player's own `longshot_log.txt` (same build, same crash) adds four things: the mod's **input wrapper really
+  runs there** (`hid: the game reads npad 0, lr 0x84fa04b8` = `subsdk9+0x4B8`, inside `hook_input3`); the guest
+  runs at **37 fps with Longshot's "real-time step" on, ratio 1.603** (`vi: real-time step on`), so that machine
+  never reaches 60 and the guest's frame step is scaled; the crash follows `nn::movie::Finalize`, which is an
+  **unimplemented import** (so are `movie::Initialize` and `IsInitialized`), by about a second and right after
+  `gmd::SaveDataMgr: fs: save: published 2 files`; and no other mod is installed.
+- Because of that frame step: on 0.9.x, every duration counted in frames ran **1.62x long** on that machine
+  (60/37). That is what `core/clock.c` fixes, but only if Longshot scales `CNTPCT_EL0` with the same step — one
+  test on a recomp answers it (`g_clock_dbg[1]` against the log's `game's frame rate`).
+- Test-protocol trap: on a recomp, **deleting `mods/zz-Super-Hero-Boost` removes only the RomFS**; the module and
+  the 26 hook sites are baked into `image.bin`/`bin/longshot.exe` by the rebuild. "It does not crash without the
+  mod" only clears the mod as a whole if that test rebuilt the game from a clean exefs.
+
+## Prompts: the context prompt keeps the game's keys, the interaction bar is left alone
+
+- The context prompt next to Link is layout `DoCommand_00`: one block per face button (`N_A_00`..`N_Y_00`) with the
+  diamond backing `P_Base?_00`, the action `T_Guide?_00` and the key `T_Key?_00`. `dc_update()` hides the backing and
+  the three greyed letters and writes the key of the button that holds the block's role (action / item 1 or jump
+  with the Jump/B swap / sword), gated on `g_remap_live`; `dc_key_override()` catches the game writing those panes.
+  A second writer for the same panes (`guide_keys_update`, commit c173c15) fought it - it ignored `g_remap_live`,
+  so a dialogue showed a world glyph - and was removed.
+- The interaction guide (the "Blandir ZR" / "Guardar B" bar): rewriting its keys was tried and reverted (the game
+  re-sets the panes, two writers blink; a shared glyph buffer made every entry show the same letter). It is now
+  **hidden by default whenever the button-mapping HUD is on, with no option** (`gi_*` in core/hud.c).
+  - The bar is ONE container layout: `RootPane`, `N_All_00`, `W_Bg_00` (the dark plate), `A_Align_00`,
+    `Pa_GuideReverse_00`, `Pa_Guide_00..04`. The entries (`N_InOut_00`, `T_Guide_00`, `T_Icon_00..04`) are its child
+    layouts. A child layout's `+0` / `+8` are its previous / next sibling and the first child's `+0` is the list head
+    `container + 0x128`: that is how the container is found (it is **not** `*(u64 *)layout`, which is a sibling).
+  - The pause menu's footer legend has entries with the same pane names but another container, so the container is
+    recognised by `W_Bg_00` + `Pa_GuideReverse_00` and only then touched. The text hook only finds it (a `T_Icon_NN`
+    / `T_Guide_NN` / `T_Btn_NN` write); not every entry is written through that hook.
+  - **Hide = move the container's panes (all but `RootPane`) to y = -4000, nothing else.** Scale 0 + tint alpha 0 +
+    y = 4000 hid it too, but froze the game the moment an item other than the stick was used (stock `development`
+    does not: A/B with the same ZL, R, ZR sequence over the debug server). Position only is stable.
+  - Debug: `g_gi_hidden` = panes moved last frame (0 with the bar on screen = container not found), `g_gi_off` = 1
+    stops it live. Panes written from outside the module (debug server) are re-set by the game's per-frame
+    animation, so a hide can only be judged from the module's own per-frame write.
+
+## HUD counts: the ZR button followed the borrowed item (Nov 23)
+
+- Symptom from the player: using an item changed the number shown on *another* item's button (e.g. the slingshot's
+  ammo), and it came back when the use ended.
+- Cause: `zr_mirror()` (core/hud.c) keeps the ZR button showing the game's item box. While a slot item *borrows*
+  the box (`g_zr_hold`, features/button_mapping), the box holds the borrowed item; the icon was frozen but the
+  item index (`g_zr_index`) was not, and the number drawn next to the button is `gd_int(item_stock_index(g_zr_index))`.
+  Proven live: with a deku stick borrowed, `g_zr_index` was 0 and the ZR button showed the stick count (4) instead
+  of the slingshot's (2/6). Fixed by freezing the index too.
+- The *flicker* seen while trying to fix it came from writing the count text every frame: two writers alternate on
+  the same pane (the game updates item-count panes by name, and our cloned parts repeat those names). The text is
+  written when our value changes again; `hud_on_settext` catches a game write into one of our buttons' count panes
+  and puts our value back in the same call (`g_num_fix_n` counts it; 0 in a standing-still session, so the ZR freeze
+  is what the player saw fixed).
+
+## Frames are not milliseconds: the module's own clock (Nov 23)
+
+- Every duration in the mod was written in frames with a hard-coded 1/60 s (`DT_FRAME`, `SW_HOLD 18`,
+  `GAP_TICKS 20`, `RUN_HOLD_FRAMES`, `L3_IDLE_FRAMES`, `g_check_owned = 30`, the 300-frame combat window). That is
+  only right when the game runs at 60: the crash report that started this had the intro at ~200 presents/s, and
+  the emulator here runs the game at 40-48 fps while it settles, so the same build ticks 20%..230% off.
+- The source is `CNTPCT_EL0`, not a wall clock and not a new import: `sdk` reads it 45 times (the
+  `nn::os::GetSystemTick` path), so every target that runs the game at all — emulator, Longshot, ReLink,
+  Rekarina — necessarily translates that instruction. `main` itself never reads it (0 hits), which is why the
+  game's own timing survives HLE. `core/clock.c` (`shb_clock_tick` from `hud_frame`, `shb_dt_frame`,
+  `shb_frames`).
+- **The rate must be read, not assumed.** Fritchii implements `CNTFRQ_EL0` = 31 250 000 Hz; with the console's
+  19.2 MHz the module's clock ran **+62.9%** against the host's wall clock over 10 s. Reading `CNTFRQ_EL0` and
+  dividing by it: **-0.06%** over 10 s, `g_clock_dbg[1]` 17.8-25.3 ms/frame while the emulator presented ~44-48 fps.
+- Verified live: stamina set to 10 and sampled twice — `38.33 -> 74.53` in 1.50 s = **24.12/s** with
+  `REGEN_PER_SEC 24`, while the module reported 41 fps. The old frame-based code would have given 16.4/s there.
+- Left in frames on purpose: the input sample count of one read, the two-frame stick centring of the L3 sprint,
+  `g_same_reads`, and the ocarina/UI animation counters — those are per-read or per-presented-frame facts, not
+  durations.
+- Unverified: Longshot/ReLink. If a translator ever refuses `mrs CNTPCT_EL0` the value cannot be plausible
+  (1..100 ms per frame) and every helper falls back to 1/60 per frame, i.e. exactly the old behaviour.
+
+## Button mapping: the feature and its item side (Nov 24)
+
+- The card was one switch (`ShbConfig.button_mapping`) doing two things, and turning it off only removed the item
+  HUD: the app still wrote `bm_remap = 1` and the whole table, so the target, the L3 sprint and the manual shield
+  kept working. It is now **two switches**:
+  - `button_mapping` — the whole remap. `remap_on()` is `bm_remap == 1 && button_mapping`, so with it off nothing
+    is remapped at all; the app writes `bm_remap = 0` and zeroes the options that ride on the table
+    (`manual_shield`, `target_r3`, `sprint_l3`, `sprint_l3_toggle`, `auto_target`, `switch_target`, `bm_role_dr`,
+    `bm_hold`). The table itself stays in the app's settings file, so turning it back on restores it.
+  - `hud_custom_items` (Custom item HUD, `ShbConfig` offset 97, app `f + 81`) — the item side: our own
+    B / L / R / ZR buttons (`core/hud.c` `BTNMAP` / `PART_TOT`) and items 1, 2 and 3 assignable. `remap_items()` is
+    `button_mapping && hud_custom_items`. Off, `remap_apply()` leaves the press of a button that holds an *item*
+    role exactly as pressed (the game's own item button) and every other role is still remapped; the editor does
+    not offer the item roles and the game's item HUD is not touched.
+- The item logic of `features/button_mapping/` (slot presses, the ZR borrow, the menu assignment) is gated on
+  `remap_items()`, not on the master switch; the guide bar hiding and the context-prompt keys follow the remap
+  (`core/hud.c` `BMREMAP`).
+- **The item selector role is not part of the item side on the app's side**: `installer.ITEM_ROLES` has never held it
+  (only `item1`, `item2`, `item3`, `item_main`), so the Python editor offers it with the custom item HUD off. The Rust
+  window did not: it grouped `Role::Selector` with the item roles and dropped it from the list (reported as "apago el
+  HUD de objetos y desaparece el selector de las opciones de mapeo"). It now uses `shb_core::roles::ITEM_ROLES` in
+  `role_choices()`, the one list both apps share.
+  **The module still does count it** (`core/remap.c` `item_role()` returns 1 for `ROLE_SELECTOR`): with
+  `hud_custom_items = 0` a button that holds the selector keeps the game's own press, so the option is listed and
+  inert. Honouring it is a module change — `item_role()`, `remap_selector_on()` and the `VBTN_SELECTOR -> BTN_R` path
+  of `features/button_mapping/` (the block that used to be gated on `remap_items()`) — and needs an in-game check.
+- **`sizeof(ShbConfig)` is 0x64 both before and after the new byte** (97 bytes rounded to the struct's 4-byte
+  alignment), so an installer size check cannot tell them apart: `f + 81` is tail padding on an older module and
+  writing 0/1 there is harmless, and an older module reads it as 0 (no item side).
+- The `manual-shield` profile used to be `button_mapping = False` with `manual_shield = True`; with the master
+  switch off that no longer exists, so it is `button_mapping = True, hud_items = False` (the shield role on L, no
+  item buttons of ours).
+
+## Simple / plain HUD row: the counters the player turns off (Nov 24)
+
+- The installer used to force all four blocks on in the simple and plain layouts (`rupees = clock = collectibles =
+  True`, positions -1685 / -1435 / -1195 / -965): the switches in the HUD card did nothing there. Each block now
+  follows its own switch and the visible ones are packed from `HUD_SIMPLE_X0 = -1685` with `HUD_SIMPLE_ADV =
+  (250, 240, 230, 230)` (the room each block takes in that row: rupee 250, clock 240, skull 230), so turning one off
+  moves the rest left.
+- The soft bar of the simple layout no longer uses fixed pads around the first and last block: the icons and
+  texts are measured first (`row_text_w`, digit advance at the current text scale), each icon sits a fixed
+  30 layout units left of its own number (`row_ext` records what is drawn) and the bar is placed over those
+  extents plus 34 + `g_bg_tune[1]` each side. With the old formula a short number left its rupee icon far
+  away and a long one (a clock time) ran past the end of the bar. `g_bg_tune[0]` is now a 0-centred shift
+  (it was -165, a compensation for the old formula).
+- The block switches drive `show_r` / `show_c` / `show_s` / `show_h`, which hide the text, icons and plates;
+  the wide layout keeps its per-block plates and the tuned icon offsets.
+- Diagnostic: `g_hud_bg_dbg[0..3]` = the bar's x0, x1 and the first and last visible block x.
+
+## Held L and R, wait or no wait, and buttons with no hold (Nov 24)
+
+- `ShbConfig` grows by three bytes after `hud_custom_items` (struct 97): `bm_hold_lr[2]` (98 / 99, the long press of
+  L and R) and `bm_hold_wait` (100, one bit per held button: 0 DR, 1 A, 2 B, 3 X, 4 Y, 5 L, 6 R). **`sizeof` is 0x68
+  now** (101 bytes, rounded to the struct's 4-byte alignment; it was 0x64 for 98), so the installer's size gate for
+  these bytes is `>= 0x66` and an older module (0x64) is simply not written there. The app's `f + 82..84` are those
+  bytes (`f` = struct offset - 16).
+- Wait (bit 1) is the old behaviour of the arrow generalised: the short press is cleared from the read while it may
+  still be a hold and replayed as a 3-read pulse if released early. No wait (bit 0) is the old behaviour of A / B / X / Y.
+  The arrow used to wait unconditionally and that is what it is again: bit 0 of the byte is not a choice of the
+  player's (both apps force it in `hold_wait_byte`, and the D-pad right row offers no checkbox, only a note), because
+  its short press is the game's Navi call. A config that still reads `bm_hold_wait == 0` lets Navi answer at once and
+  the hold come after, which is why the byte is forced rather than defaulted.
+- The Rust window's D-pad right key is painted (a cross with the arrow in its right arm): the "▶" character is not in
+  the window's fonts and came out as an empty box where the button should be.
+- Verified over the debug server (L short = camera with Back held, wait on; R short = sword with jump held, wait
+  off): a 6-frame tap of L bumps `g_remap_dr[0]` (replayed), a 6-frame tap of R does not; a 70-frame hold of either
+  bumps its own `g_remap_hold[]` slot (5 and 6).
+- `remap_hold_role()` returns none when the button's own role is shield / target / sprint / selector / armory / an
+  item, and when the hold role itself is one of those (the arrow is exempt). The app enforces the same in
+  `normalize_roles()`, so the table, the editor and the module agree; the module check is the backstop for a config
+  written by hand.
+
+## Enemy and boss health bars (Nov 25)
+
+`feat/enemy-hp-bars`: a red bar over every normal enemy's head and, for a dungeon boss, a wide bar at the bottom of the
+screen with the boss's name (Dark Souls style). Two independent config bytes, appended after `bm_hold_wait`:
+`enemy_bars` (struct 101 = magic+0x65) and `boss_bar` (struct 102 = magic+0x66). The module reports `sizeof` 0x68, so
+the app's gates are `size >= 0x66` / `size >= 0x67`; an older block (0x64) is left alone.
+
+**Where the data comes from (all of it already in the module).**
+- Enemy list: `player_track()` (`core/player.c`, hook `main+0x2C215E0`) already visits every physics actor; the hostile
+  ones hand `(actor, Life component, resource name)` to `shb_enemybar_note()` (`core/enemybar.c`).
+- Life: current at `Life+0x1C10`, max at `Life+0x1C18`, value `s32` at `+8` — the same records the enemy-health
+  multiplier uses. `cur <= 0` = dead (the ragdoll keeps updating), and such a row is dropped.
+- Position: `actor+0x31C`, the `f32[3]` the stamina anchor projects (the model's origin, i.e. the feet).
+- **Height: `actor+0x3C8`, a float with the body's height in metres.** Measured live: Link 1.578, `Enemy_Guay` 0.268
+  (four different Guays, identical), `Enemy_Stalchild` 1.233, `Enemy_Stalchild_Big` 2.183. It follows scaled variants,
+  so the bar sits over the model without a per-type table; the table in `core/enemybar.c` stays as the fallback for an
+  actor whose field reads implausible. The bar is drawn at `y + height + 0.25 m`.
+
+**The engine does not hand every actor to the physics update on every frame.** Measured over 16 consecutive frames:
+6..10 rows for ~12 live enemies, with a *different subset* each frame. A table reset every frame therefore made an
+enemy's bar disappear on the frames its actor did not update — the player reported it as "it blinks all the time while
+the enemy moves, but not when it stands still". The table now persists and a row stays usable for `SHB_EB_GRACE` (10)
+frames after its last update; the position is at most ~0.15 s old, which is invisible. Slots are also sticky by actor
+(`g_eb_slot[]`), because the row order follows the actor table and a bar that hops between two enemies reads as flicker.
+
+**Drawing.** Two picture panes per slot (`track` + `fill`, flat white `White8_00_BC4L`, tinted) for `EB_SLOTS` (8)
+enemies plus two for the global bar, appended after the plates: `PIC_EB = PIC_BG + 1`, `PIC_BOSS = PIC_EB + 16`,
+`PIC_N = PIC_BOSS + 2` (293 of the 400 generated picture hashes). The boss name is one extra text pane, `T_ShbTxt_14`
+(`TXT_BOSS = TXT_N`, `TXT_TOT = TXT_N + 1`), cloned like the counter fields but written directly — it never takes part
+in the hidden-twin pairing. All of them ride in the stamina ring's pane group (`N_ShbStaminaRing_00`), whose origin is
+the screen centre, so the projection's layout units (3596 x 2022 for 16:9) are used as they come. The pane capacity
+matters: `order[]`/`reordered[]` in `group_hud_panes` grow with `PIC_N`/`TXT_TOT`, and `next` stays below the size.
+
+**Projection.** `cam_mtx()` in `core/hud.c` reads the same camera view matrix `anchor_update()` uses (CAMMGR slot ->
+camera -> view `+0x78`, guarded by the vtable at `main+0x4BF8A88`), then `eb_project()` divides by the distance and by
+`tan(25 deg)` (assumed 50 deg vertical FOV) and the 16:9 aspect. A point behind the camera, past 30 m or past the screen
+edge gets no bar. There is **no depth test**: this is a 2D overlay, so a bar can show over geometry that hides the
+enemy; the feature is visual only and writes nothing to the save.
+
+**Bosses.** `core/enemybar.c` holds the key table (exact Life resource names): `Enemy_DungeonBoss_Gohma`, `_Dodongo`,
+`_Barinade`, `_PhantomGanon`, `_Volvagia`, `_Morpha`, `_BongoBongo`, `_Twinrova`, `_Ganondorf`, `_Ganon` and
+`_Ganon_SecondHalfBattle`. A boss gets no head bar; the widest `max` among the boss rows is shown in the global bar
+(1500 x 26 units at y -700, name above it). **The boss bar never goes through the projection.** A boss that is off camera, at the far end of the arena or
+inside a cutscene still has its bar: the row is selected from the table alone (fresh, alive, widest `max`) and
+the bar holds for `EB_BOSS_HOLD` (90 frames) when the actor stops updating, so an update gap or a phase change
+does not blank it. Gating it on `eb_project()` (30 m, inside the screen) made it blink out as if the range to
+the boss were tiny — the bars over normal enemies keep that projection, the global one does not.
+
+`shb_bar_skip()` keeps a boss's sub-actors out (Gohma_Egg,
+BongoBongo_LeftHand/_RightHand, Morpha_Tentacle, Barinade_Jellyfish, Dodongo_SpawnBabyDodongo). Twinrova's witches
+(`_Kotake`, `_Koume`) are *not* skipped: each carries a head bar until the two merge, and the merged actor carries the
+global one. Names are drawn in the mod's own language table (accent-free: the game's `Normal` font is used).
+
+**Unverified / open.** The boss HP *semantics* is the risk: the bar reads the boss actor's own Life record, and bosses
+with several bodies or phases (Bongo Bongo's hands, Barinade's jellyfish, Twinrova, Ganon's second half) may not expose
+the fight's real pool there. That needs a fight per boss; the geometry and the name are proven with `g_eb_test`.
+`g_eb_test` (probe only) forces the global bar onto the nearest enemy so its size, position and name can be checked in a
+scene with no boss. Diagnostics: `g_eb_dbg` = {bars drawn, rows fresh, boss index, boss ratio %, camera reads,
+projections, frames drawn, frames without a camera}, `g_eb_hist` = a 32-frame ring {tick, drawn, rows, slots}, `g_eb_log`
+= the last 16 distinct Life names seen with their boss index, `g_eb_tune` = {head-height scale, bar scale, boss bar y,
+name scale}.
+
+**Pitfalls met on the way.**
+- `ShbConfig` grows from 0x64 to 0x68 (`sizeof` pads to the 4-byte alignment): the new fields are struct 101 and 102, so
+  the app writes them at `f + 85` / `f + 86` (struct offset = f offset + 16). Writing "struct 102" at `f + 0x66` lands
+  14 bytes past the block, in the module's neighbouring data.
+- A per-frame table of actors is wrong in this engine (see above) — the same trap applies to any feature that wants
+  "all enemies this frame".
+- The perception that the bars blink also came from gating on `player_active()` alone, which drops for a few frames in
+  hit stops and area loads: the draw path keeps a 12-frame grace window.
+
+## In-game menu (`features/ingame_menu`, branch `feat/ingame-menu`)
+
+A settings menu drawn by the module itself, opened with - and R3 together. It is a build feature
+(`build_core.py --features ingame_menu,...`); it is in the three release variants since 0.12.1.
+
+### How it reaches the screen
+- The game fills its table of NVN entry points in ONE function, `main+0x129E290` (0x5080 bytes): x0 = device, x1 = the
+  driver's lookup function, and it calls `lookup(device, "nvnXxx")` once per entry, storing each result through a GOT
+  slot. Hook id 24 (`hook_nvn_load`, an `EXTRA_SITES` entry, so only a build with the feature patches it) replaces x1 with
+  our own lookup, which returns the driver's function for every name except a few it wraps. Name strings live in
+  `.rodata` (`nvnBootstrapLoader` at main+0x3C7764A, the table of names from main+0x3C7522A on).
+- Wrapped: `nvnCommandBufferSetRenderTargets`, `nvnWindowBuilderSetTextures` (the three window images),
+  `nvnQueuePresentTexture` (frame boundary). `nvnTextureGetWidth/Height/Format` are only remembered.
+- One frame is about 120 render-target binds in three command buffers (measured, 2560x1440 window). The LAST command
+  buffer (the one that binds a window image) holds exactly three binds: the HDR buffer twice (R11G11B10F, format code
+  0x3F, display size), then the window image (RGBA8, code 0x25). The menu is copied onto the HDR buffer at the second
+  bind of that command buffer (n == 1; n == 0 gives the same picture). The window image's command buffer and the three
+  image pointers are stable between frames; the image itself alternates.
+- The picture is painted on the CPU in the buffer's own format (R11G11B10F: 11/11/10-bit unsigned floats, no sign) into a
+  linear texture (flag 0x10, stride 5632 = max width x 4) over a memory pool (flags 0x22: CPU uncached | GPU cached) whose
+  storage is a static 4 MiB array of the module. `nvnCommandBufferCopyTextureToTexture` copies it, with
+  `nvnCommandBufferBarrier(0x2|0x10)` before and after. Builder / pool / texture objects get 1024 bytes each.
+- The HDR buffer is lifted by the game's final pass by about x1.4 (linear 0.05 -> 17, 0.30 -> 111, 1.0 -> 254 of 255),
+  so palette colours are authored as the shade wanted and multiplied by 0.72.
+- Font: a 5x7 bitmap, ASCII only (the Spanish texts have no accents). Nothing is drawn while the menu is closed: the
+  wrappers only forward.
+
+### Traps found
+- **An `aligned(65536)` array in `.bss` hangs the game at boot** (no frame is ever presented). It leaves a gap before
+  `.bss` that the NSO's bss size does not cover, so every module variable in `.bss` lands outside the mapped memory.
+  The most a static buffer may ask for is 4096 (the pool's own requirement); check the symbol sits inside
+  `[.bss start, .bss start + bss size)`.
+- **A weak function reference made from a feature's own file is compiled through the GOT, which this module does not
+  have: it reads 0 and `if (fn) fn()` skips the call silently.** `core/hud.c` makes the weak references that work
+  (`hud_unassign_item` there calls `button_mapping_unassign`); features call the core wrapper.
+- A table of `const char *` names compiles to relocations (`build_core.py` lists them): resolve the NVN names with one
+  call each and the literal inline.
+
+### Input
+- The game's sample buffer keeps the last 16 states, index 0 the newest. The OR of all of them (`hid_merge_buttons`)
+  keeps a button "held" for 16 reads after a release, so edges arrive late; the menu uses the newest 3.
+- The game reads input about **twice per rendered frame** (a 4-frame press showed 9 reads). Anything timed in reads is
+  wrong; the menu times in real milliseconds (`shb_clock_ms`).
+- Opening: - or R3 on its own is held back for 150 ms (stripped from every sample); if the other one comes in that
+  window it is a chord and neither reaches the game, otherwise the press is let through (held longer) or replayed for 4
+  reads (a tap). Measured: a lone + still pauses (one replayed tap), a chord leaves `g_game_paused` at 0. While the menu
+  is open every button and both sticks (s32 x, y at sample+0x10 and +0x18) are cleared.
+
+### What the menu edits
+The pages mirror the configurator: the button table (roles per button, the long presses, and the options that belong to
+a role), the HUD, and the gameplay. A change writes the bytes the configurator would, including the derived ones
+(`hud_relayout()` repeats `installer.patch_config`'s block positions and mode fields; `roles_derive()` the sprint flag,
+the manual shield, the holds a role rules out). The HUD is positioned from `hud_x[]`, where -32768 means "off", so
+turning a counter on without recomputing the positions shows nothing (measured: rupees 0 -> 1 changed 1 pixel).
+- Changing the role of a button that held an item slot drops the slot's item from both ages' sets
+  (`button_mapping_unassign`); an item left assigned stayed drawn over the new role. Item roles are not offered while the
+  item HUD (`hud_custom_items`) is off.
+
+### Saving
+Every change is saved by the mod (nothing in the app). The file is `save:/shbmenu.bin`: "SHBM", version, n, 0, then the
+config block as installed (base) and as left (user), n bytes each. It is read the first time the game opens a slot's
+`progress.sav` to read it (the first moment `save:` is mounted, before the HUD is built) and applied only when its base
+equals the module's own installed block, so the configurator's settings win as soon as it installs something else.
+It is written at most once per 6 s of input after the game's own write-open of a `progress.sav` (the game commits its
+files right after that write, and a write of ours inside that window races it). Proven in the emulator: a restart with
+the same install gives back the saved block; installing another profile ignores the file (`skipped` 1).
+
+### Test aids (`--debug-dump` builds only; they create files in the save volume)
+`g_menu_test` (a role step by key), `g_persist_test` (simulate the game's own opens), `g_menu_ring` (the first 64 input
+changes), `g_open`, `g_menu_dbg`, `g_persist_dbg`, `g_im_dbg` (copies, format, missing NVN names). The probes read the
+module through the config magic, and must be built from the same `module.elf` that runs: an ELF from another build reads
+garbage that looks like a frozen counter.
+
+### Not verified
+Static recompilations and a real console (the NVN calls are the driver's own there); languages other than English and
+Spanish; the game keeps running behind the menu (no pause). Pressing - and R3 a few ms apart may still let one of them through to the game.
+
+### Live HUD switches (what a menu change can and cannot do)
+- Every pane the counter code places keeps its last position: turning a counter off only stopped drawing it and left its
+  icon on screen. `hud_counters` now calls `plates_hide` once whenever the on/off flags, `hud_x[]` or the plate mode change
+  (measured: rupee icon pane scale 0.45 -> 0, moon 0.45 -> 0, skull and heart icons 0.58 -> 0, all back on re-enabling).
+- The item side (`hud_custom_items`) builds its parts into `PlayerStatus_00` once, so `PART_TOT` is the count LATCHED when
+  that layout is built (`g_parts_tot`), not a function of the live config. Switching the item side off hides the parts at
+  once and gives the game's own item box back (its scale is saved before we zero it: the game never sets it again);
+  switching it on only takes effect at the next build of the layout. Turning it off also clears every item role.
+- The button art (`button_style`) is NOT a runtime choice: the pictures are romfs files of the installed style (and the
+  PlayStation font), so the menu does not offer it. Shipping the three sets side by side in the romfs would allow it.
+- The two label texts of the face buttons (text panes 4 and 5, `slots_labels`) are put away once when the item side goes
+  off (measured: y scale 0.68 -> 0, back on re-enabling); before, they stayed floating where they were last drawn.
+- Menu table: a role that cannot repeat and is already held by another button is skipped when stepping, so reaching a
+  role never swaps two buttons under the cursor; the cursor follows the row it was on (by id) when a change adds or
+  removes sub-rows.
+- Item side off: besides un-hiding the stock box pane, `button_mapping_items_off` (via `hud_items_off` in core/hud.c, a
+  weak reference like `hud_unassign_item`) gives the game's box its item back: it drops a borrowed slot item, empties the
+  box and re-equips the ZR item 20 input reads later through the game's own equip call, so the game plays its box refresh.
+  Measured: one direct equip fires. NOT seen on screen: the only save at hand loads into a room (Kaepora's gallery) where the
+  game hides the whole HUD, so the box's picture was never visible in a capture.

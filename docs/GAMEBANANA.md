@@ -31,7 +31,7 @@ after a rebuild, and the app picking a ReLink or Hookshot builder for a Longshot
 - Stamina ring next to Link, or a segmented bar under the magic gauge (yellow, red while recharging).
 
 **Difficulty**
-- Enemy health and damage taken multipliers (x1 to x3).
+- Enemy health and damage taken multipliers (x1 to x6).
 - No heart drops: hearts become green rupees.
 
 **Movement**
@@ -142,6 +142,10 @@ Add these to GameBanana's **Credits** module (the AI software providers are requ
   https://www.anthropic.com
 - **DeepSeek** — AI software used as an assistant for coding, reverse engineering and testing —
   https://www.deepseek.com
+- **PixelSage / Hyrule Armory** — the original Armory (sword and shield quick select) —
+  https://gamebanana.com/mods/740938
+- **DoctorTwitch / Dualsense/XBOX/Steamdeck UI** — the PlayStation and Xbox button layouts the app downloads on
+  request (not bundled) — https://gamebanana.com/mods/737074
 - **Kabosune / oot-remake-modding** — modding documentation and help —
   https://github.com/Kabosune/oot-remake-modding
 - **platinumagpie / oot-remake-devtool** — development tools used during research and testing —
@@ -153,4 +157,4 @@ The AI software was used as an assistant; the design, direction, integration and
 
 - Source and issues: https://github.com/kuribox/OOT-SuperHeroBoostMod
 - App downloads: https://github.com/kuribox/OOT-SuperHeroBoostMod/releases
-- Cover art: `docs/portada.png` (1920x1080) and `docs/portada-mini.jpg` (640x480, for the listing thumbnail).
+- Cover art: `docs/portada.png` (1920x1080) and `docs/portada-mini.jpg` (640x360, 16:9, for the listing thumbnail).

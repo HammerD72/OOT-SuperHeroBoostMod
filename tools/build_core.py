@@ -84,6 +84,7 @@ FEATURE_INPUT_HANDLERS = {
 # Input handlers that run before every feature's own, whatever the feature order: the button remap turns the
 # player's buttons into the virtual (default layout) ones that the other handlers and the game read.
 FEATURE_INPUT_EARLY = {
+    "ingame_menu": ["ingame_menu_on_input"],   # first of all: it reads the physical buttons and hides them while it is open
     "button_mapping": ["button_remap_on_input"],
 }
 FEATURE_SLOT_HANDLERS = {
@@ -308,7 +309,8 @@ def verify_stock_sites(features: list[str]) -> None:
 
 
 def write_handler_table(features: list[str], path: Path) -> None:
-    input_syms: list[str] = [h for feat in features for h in FEATURE_INPUT_EARLY.get(feat, [])]
+    early_order = sorted(features, key=lambda f: f != "ingame_menu")   # the menu's handler leads the early ones
+    input_syms: list[str] = [h for feat in early_order for h in FEATURE_INPUT_EARLY.get(feat, [])]
     slot_syms: list[str] = []
     for feat in features:
         input_syms += FEATURE_INPUT_HANDLERS.get(feat, [])
@@ -418,6 +420,10 @@ def main() -> int:
                     help="add the synthetic function-seed table that Rekarina's lifter reads (eh_frame_hdr)")
     ap.add_argument("--slots", action="store_true",
                     help="hook the equip calls too (buttonMapping)")
+    ap.add_argument("--debug-dump", action="store_true",
+                    help="keep the diagnostic dump (save:/slot_00/shbdebug.bin, and one dump each time the game "
+                         "opens progress.sav). Test builds only: it creates files in the game's save volume from "
+                         "the input hook, which can race gmd::SaveDataMgr while it commits (fs: save: published)")
     args = ap.parse_args()
     global COMPAT, NO_LAZY, BASE, LINK_SCRIPT, SLOTS, REKARINA
     SLOTS = args.slots
@@ -472,6 +478,8 @@ def main() -> int:
             extra.append("-DBUTTON_MAPPING")   # core/hud.c draws the buttonMapping buttons
         if REKARINA:
             extra.append("-DSHB_REKARINA")     # pointer checks: guest memory starts at 4 GB there (core/hud.c vptr)
+        if args.debug_dump:
+            extra.append("-DSHB_DBG_DUMP=1")   # test builds only, see --debug-dump
         run([str(CLANG), *CFLAGS, *extra, "-I", str(OUT), "-I", str(CORE_SRC),
              "-c", str(src), "-o", str(obj)])
         objs.append(str(obj))

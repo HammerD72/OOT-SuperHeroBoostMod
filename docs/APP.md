@@ -1,4 +1,15 @@
-# Companion app (SuperHeroBoostConfig)
+# Companion app (SHB-OcarinaTweaks)
+
+The companion app exists twice, and both are kept:
+
+| Folder | App | Notes |
+|---|---|---|
+| `app/` | the **current app**, Rust (cargo workspace: `shb-core`, `shb-cli`, `shb-gui`) | one executable, the window and the command line; carries the payload; rebuilds recompiled games and Rekarina itself. Windows is the only OS it has been run on. See [app/README.md](../app/README.md) |
+| `app-legacy/` | the **first app**, Python (Tkinter / CustomTkinter) | `python app-legacy/main.py`, or the PyInstaller bundle; still the Linux and macOS download. It is also the reference `app/tools/parity_check.py` compares the Rust app against |
+
+Both read and write the same settings file (`SHB-OcarinaTweaks.json`) and install the same folder, so they can be
+swapped at any time. The page names and the texts below apply to both: the Rust window draws the Python app's pages
+from the same `i18n.py` strings.
 
 The app does **not** compile anything. The mod ships precompiled as the standalone variant (`app/payload/standalone`)
 and reads a small config block (`core/config.h`, magic `SHBCFG01`) when the game loads.
@@ -23,15 +34,20 @@ The app only:
 
 | File | Purpose |
 |---|---|
-| `app/main.py` | window, navigation and `--cli` mode |
-| `app/presets.py` | complete game profiles |
-| `app/installer.py` | install logic and config patching |
-| `app/updater.py` | GitHub Releases update check, download and self-replace |
-| `app/version.py` | project version (shown in the window and used by the release tools) |
-| `app/paths.py` | portable/per-user settings paths (Windows, macOS, Linux) |
-| `app/i18n.py` | texts in en / es / pt / fr / de / it |
+| `app-legacy/main.py` | window, navigation and `--cli` mode |
+| `app-legacy/presets.py` | complete game profiles |
+| `app-legacy/installer.py` | install logic and config patching |
+| `app-legacy/updater.py` | GitHub Releases update check, download and self-replace |
+| `app-legacy/version.py` | project version (shown in the window and used by the release tools) |
+| `app-legacy/paths.py` | portable/per-user settings paths (Windows, macOS, Linux) |
+| `app-legacy/i18n.py` | texts in en / es / pt / fr / de / it |
 
-Settings are remembered in `SuperHeroBoostConfig.json` next to the program; if that folder is read-only, in the
+The Rust app keeps the same split in `app/crates/`: `shb-core` is `installer.py` + `presets.py` + `recomp.py` +
+`rekarina.py` + `updater.py` in one library (`settings.rs`, `config.rs`, `roles.rs`, `presets.rs`, `install.rs`,
+`game.rs`, `rebuild.rs`, `recomp_build.rs`, `rekarina.rs`, `rekarina_build.rs`, `update.rs`…), `shb-cli` is `main.py`
+without the window, and `shb-gui` is the window.
+
+Settings are remembered in `SHB-OcarinaTweaks.json` next to the program; if that folder is read-only, in the
 per-user configuration folder (see the README). The app never needs administrator rights.
 
 ## Game profiles
@@ -57,26 +73,33 @@ The language selector translates the window, and it is also the fallback for the
 installer can read it from the emulator settings or from `language.txt` next to a recompiled game, so the HUD matches
 the game's own prompts. `--lang` on the command line forces one.
 
-Sprint is **×1.5** in the profiles (Custom starts at a gentler **×1.25**). It is only a starting point and can be
-changed by hand in the Stamina section; the profiles never use ×1.75, ×2 or ×3.
+Sprint is **×1.25** in every profile and in Custom. It is only a starting point and can be changed by hand in the
+Stamina section; the profiles never use ×1.5 or more.
+
+Every profile that has the pack's buttons (all but Manual Shield) also puts the **Armory** on the **held D-pad right**
+(a short press still calls Navi): choosing the profile gives the arrow that role and takes the Armory off any other
+button. The profiles built on the tuned controls (Recommended, Recommended no beta enemies, Super Hero, Ultra Hero,
+Beta All) also bring the author's **Triggers** button table: items on the triggers (R, ZL, ZR), the item selector on B,
+the shield on L, sprint on L3, target on R3. The other profiles keep the table you have (only the options they imply
+follow). Pick any table by hand under Controls.
 
 | Profile | Stamina | Stamina style | Enemy HP | Damage | No hearts | Enemy mods | Sprint | HUD | Buttons | Shield |
 |---|---|---|---|---|---|---|---|---|---|---|
-| **Recommended** | on | Hardcore | ×2 | ×2 | on | duplicate + ×2 (bosses ×2), aggressive | ×1.5 | on | on | on |
-| Recommended (no beta enemies) | on | Hardcore | ×2 | ×2 | on | — | ×1.5 | on | on | on |
-| Souls controls | on | Hardcore (bar) | ×1 | ×1 | off | — | ×1.5 | on | on | on |
-| Souls controls + Hero Mode | on | Hardcore (bar) | ×2 | ×2 | on | — | ×1.5 | on | on | on |
-| Base | off | — | ×1 | ×1 | off | — | ×1.5 | on | on | off |
-| Manual Shield | off | — | ×1 | ×1 | off | — | ×1.5 | off | off | on |
-| Hero Mode | off | — | ×1.5 | ×2 | on | — | ×1.5 | on | on | on |
-| Hero + Stamina | on | Hardcore | ×1.5 | ×2 | on | — | ×1.5 | on | on | on |
-| Hero Explorer | on | Sprint only | ×1.5 | ×2 | on | — | ×1.5 | on | on | on |
-| Super Hero | on | Hardcore | ×2.5 | ×2.5 | on | ×1.5 (bosses ×1.5) | ×1.5 | on | on | on |
-| Ultra Hero | on | Hardcore | ×3 | ×3 | on | duplicate + ×2 (bosses ×2) | ×1.5 | on | on | on |
-| Survival | on | Hardcore | ×2 | ×2 | on | — | ×1.5 | on | on | on |
-| World changes | off | — | ×1 | ×1 | off | — | ×1.5 | on | on | off |
-| Beta: duplicated + fast enemies | off | — | ×1 | ×1 | off | duplicate + ×2 (bosses ×2) | ×1.5 | on | on | off |
-| Beta: everything | on | Hardcore | ×3 | ×3 | on | duplicate + ×3, maximum aggression | ×1.5 | on | on | on |
+| **Recommended** | on | Hardcore | ×2 | ×2 | on | duplicate + ×2 (bosses ×2), aggressive | ×1.25 | on | on | on |
+| Recommended (no beta enemies) | on | Hardcore | ×2 | ×2 | on | — | ×1.25 | on | on | on |
+| Souls controls | on | Hardcore (bar) | ×1 | ×1 | off | — | ×1.25 | on | on | on |
+| Souls controls + Hero Mode | on | Hardcore (bar) | ×2 | ×2 | on | — | ×1.25 | on | on | on |
+| Base | off | — | ×1 | ×1 | off | — | ×1.25 | on | on | off |
+| Manual Shield | off | — | ×1 | ×1 | off | — | ×1.25 | off | off | on |
+| Hero Mode | off | — | ×1.5 | ×2 | on | — | ×1.25 | on | on | on |
+| Hero + Stamina | on | Hardcore | ×1.5 | ×2 | on | — | ×1.25 | on | on | on |
+| Hero Explorer | on | Sprint only | ×1.5 | ×2 | on | — | ×1.25 | on | on | on |
+| Super Hero | on | Hardcore | ×2.5 | ×2.5 | on | ×1.5 (bosses ×1.5) | ×1.25 | on | on | on |
+| Ultra Hero | on | Hardcore | ×3 | ×3 | on | duplicate + ×2 (bosses ×2) | ×1.25 | on | on | on |
+| Survival | on | Hardcore | ×2 | ×2 | on | — | ×1.25 | on | on | on |
+| World changes | off | — | ×1 | ×1 | off | — | ×1.25 | on | on | off |
+| Beta: duplicated + fast enemies | off | — | ×1 | ×1 | off | duplicate + ×2 (bosses ×2) | ×1.25 | on | on | off |
+| Beta: everything | on | Hardcore | ×3 | ×3 | on | duplicate + ×3, maximum aggression | ×1.25 | on | on | on |
 | Custom | your values | your values | your values | your values | your values | your values | your values | your values | your values | your values |
 
 "Sprint only" means only sprinting drains stamina. "Hardcore" means every enabled action drains it. "No hearts" means
@@ -90,7 +113,8 @@ as a bar; the rest keep the ring.
 - **Stamina**: on/off, stamina style, what costs stamina (the checkboxes update automatically for each style), sprint
   speed and the stamina display (ring around the hero, or a segmented bar under the magic gauge; yellow, red while
   recharging).
-- **Difficulty**: enemy health, damage taken, heart and magic-jar drops (both become green rupees) and the two beta
+- **Difficulty**: enemy health and damage taken (×1, ×1.5, ×2, ×2.5, ×3, ×4, ×5 and ×6, the same ladder in both
+  apps), heart and magic-jar drops (both become green rupees) and the two beta
   enemy tools, generated from the user's dump at build time and installed as extra romfs files:
   - **Duplicate enemies (Option A)**: clones generic enemy placements in `Banc` and doubles field auto-spawn counts.
     Bosses, minibosses and scripted enemies are excluded.
@@ -101,7 +125,14 @@ as a bar; the rest keep the ring.
   They can break puzzles, quests or performance. Back up the save and test one at a time.
 - **Controls**: target with R3 (swaps ZL and R3; the app recommends setting the game's Targeting Type to **Toggle**),
   sprint while L3 is held (the game's sprint animation, without rolling), the manual shield, button mapping
-  (on/off, style, layout, L mode) and **Quick select**.
+  (on/off, style, layout, L mode) and **Quick select**. Button mapping is one switch for the whole card: off,
+  nothing is remapped and the options that ride on it (target, L3 sprint, manual shield, the target pair) are not
+  written to the mod at all. **Custom item HUD** is its item side: on, our own B / L / R / ZR buttons are drawn and
+  items 1, 2 and 3 can go on any button; off, the buttons are still remapped but the player's item HUD and the game's
+  item logic stay untouched (an item button keeps the game's own press). Some roles may sit on two buttons at
+  once (jump, sword, the item selector, the armory and Back); the HUD draws a role once, on its first button.
+  Under the summary, the controls card says which of the game's own actions (jump, sword, action, target) have no
+  button at all.
 - **HUD**: rupee counter, clock (**off / 12 h / 24 h**, one selector), HUD layout, the area collectibles counter and
   **hide the minimap** (the corner map is not drawn while playing; the map screen still works).
 - **HUD layout**: **Wide** (the four native-style plates at the bottom), **Simple** (the four counters at the bottom,
@@ -157,18 +188,18 @@ The **Controls** section has a **Manual shield** card (off by default):
 
 On startup the app asks GitHub for the latest release of
 [OOT-SuperHeroBoostMod](https://github.com/kuribox/OOT-SuperHeroBoostMod/releases/latest) in a background thread. If
-the tag is newer than `app/version.py`, a bar appears under the header with **Download / Later**; it is also
+the tag is newer than `app-legacy/version.py`, a bar appears under the header with **Download / Later**; it is also
 available as **Check for updates** in *About*.
 
-- The download is the release asset for the platform (`SuperHeroBoostConfig.exe` on Windows,
-  `SuperHeroBoostConfig-linux` on Linux, `SuperHeroBoostConfig-macos.dmg` on macOS; the older asset names are
+- The download is the release asset for the platform (`SHB-OcarinaTweaks.exe` on Windows,
+  `SHB-OcarinaTweaks-linux` on Linux, `SHB-OcarinaTweaks-macos.dmg` on macOS; the older asset names are
   still accepted). It is written to a
   `.part` file, its SHA-256 is checked against the asset digest from the GitHub API (when present), and only then
   renamed.
 - A frozen Windows build in a writable folder replaces itself: a small detached PowerShell script waits for the app
   to exit, copies the new executable over the old one and starts it again. If the folder is read-only (for example
   `Program Files`), or the app runs from source, the file is saved to
-  `%LOCALAPPDATA%\SuperHeroBoostConfig\updates` and the app shows its path.
+  `%LOCALAPPDATA%\SHB-OcarinaTweaks\updates` and the app shows its path.
 - A network error or a rate limit never blocks the window: the automatic check is silent, and only the manual
   **Check for updates** shows a message.
 
@@ -179,13 +210,13 @@ The updater is only active in the GUI (`--cli` does not check), and it needs no 
 The same install code is available without a window:
 
 ```
-python app/main.py --cli --emu "EMULATOR_PATH" --profile recommended
-python app/main.py --cli --emu "EMULATOR_PATH" --preset 3 --off jump,shoot --combat-only
-python app/main.py --cli --emu "EMULATOR_PATH" --profile hero-explorer --rupees --clock --clock24
-python app/main.py --cli --emu "EMULATOR_PATH" --profile recommended --no-songbook
-python app/main.py --cli --emu "EMULATOR_PATH" --profile base --enemy-move 1 --enemy-anim 2 --enemy-attack 2 --enemy-proj 2 --stamina-bar
-python app/main.py --cli --emu "EMULATOR_PATH" --profile recommended --lang en
-python app/main.py --list-profiles
+python app-legacy/main.py --cli --emu "EMULATOR_PATH" --profile recommended
+python app-legacy/main.py --cli --emu "EMULATOR_PATH" --preset 3 --off jump,shoot --combat-only
+python app-legacy/main.py --cli --emu "EMULATOR_PATH" --profile hero-explorer --rupees --clock --clock24
+python app-legacy/main.py --cli --emu "EMULATOR_PATH" --profile recommended --no-songbook
+python app-legacy/main.py --cli --emu "EMULATOR_PATH" --profile base --enemy-move 1 --enemy-anim 2 --enemy-attack 2 --enemy-proj 2 --stamina-bar
+python app-legacy/main.py --cli --emu "EMULATOR_PATH" --profile recommended --lang en
+python app-legacy/main.py --list-profiles
 ```
 
 `--profile` applies a complete profile first; the individual flags override it. `--preset` keeps the numeric stamina
@@ -197,7 +228,7 @@ Run this on each target OS:
 
 ```
 python tools/make_release.py     # module + button textures + optional romfs options
-python tools/build_app.py        # release/SuperHeroBoostConfig[.exe|.app]
+python tools/build_app.py        # release/SHB-OcarinaTweaks[.exe|.app]
 ```
 
 `build_app.py` uses the platform's separator for `--add-data` and writes the platform's native output. macOS needs
@@ -214,7 +245,7 @@ The app itself is plain Python + Tkinter and builds on Linux:
 ```
 sudo apt install python3 python3-tk
 python3 -m pip install --user pyinstaller
-python3 tools/build_app.py          # release/SuperHeroBoostConfig
+python3 tools/build_app.py          # release/SHB-OcarinaTweaks
 ```
 
 `make_release.py` (the mod payload) is a separate step: it needs the LLVM toolchain and the game dump, so the usual
@@ -238,15 +269,24 @@ do not need a dump. If the file is missing, the app installs everything else and
 The app can install into a static recompilation too. Pick **Hookshot / Longshot** in the **Install** section of the
 sidebar and choose the game folder (the one with `bin/longshot.exe` and `.longshot_exefs`).
 
-- The first install (or **Rebuild game**) runs the builder's update with a progress bar: 25–45 minutes, the game must
+- The first **Install** runs the builder's update with a progress bar: 25–45 minutes, the game must
   be closed. The builder is detected from the launcher; pick its folder (the one with `tools/nx2/make_game.py`) if it
   is not.
 - Once the game is built, **Install** only applies the profile, the configuration block and the selected romfs files
-  (seconds, no rebuild). Use **Rebuild game** after an app/mod update.
+  (seconds, no rebuild). Use **Reinstall and recompile** after an app/mod update.
 - If the builder cannot find the Vulkan/VMA headers, the app points `RX_CPM` at its packaged `tools/cpm`; if they are
   still missing, it reuses the game's existing `bin/longshot_vk.dll` / `.so` through `LONGSHOT_VK_PREBUILT`.
-- The actions are in the bottom bar: **Install / Apply settings**, **Rebuild game** and **Uninstall**. The Install
-  section shows the game folder, the detected builder (a **Builder…** button appears only if it is not found) and the
+- The actions are in the bottom bar:
+  - **Install / Apply settings**: **Install** copies the mod and compiles the game; once the mod is in the game it
+    becomes **Apply settings** (the profile, the configuration block and the romfs files only).
+  - **Recompile** (only while the mod is in the game): runs the builder and nothing else. No mod file is copied,
+    patched or rewritten, so what you changed by hand in the game folder is what gets compiled.
+  - **Reinstall and recompile** (only while the mod is in the game): the same as **Uninstall** followed by
+    **Install**: every original file comes back, then everything is copied again with the chosen options and the game
+    is compiled. Hand changes in the game folder are lost.
+  - **Uninstall**: restores every original file.
+
+  The Install section shows the game folder, the detected builder (a **Builder…** button appears only if it is not found) and the
   progress/log of a rebuild.
 - **Uninstall** restores the original executable, image and `main` from `<game>/.shb-backup` and removes the mod.
 - The builder's `exefs` patches are not applied at run time (the game is compiled ahead of time), so the module must
@@ -281,7 +321,14 @@ folder (the one with `Rekarina.exe`, `rekarina.ini` and `exefs/main`). The app f
 - **Settings without a rebuild.** The module's config block lives in its data; applying a profile patches
   `exefs/subsdk9` and replaces the expected SHA-256 stored in `Rekarina.exe`, so it takes seconds. A full rebuild is
   needed only the first time or after the module changes (10–20 minutes, ~6 GB of free space).
+- **Prompts font.** On Rekarina the app never installs the PlayStation style's `Font2/…External…bfotf.zs`. Rekarina
+  switches the game's prompts (and the song screen's six note buttons) to PlayStation / Xbox by finding its own font in
+  memory while the game runs; a mod file for that font shadows it (its log: `a RomFS mod replaces Font2/…External…`,
+  `the game's button font was not found in memory`, `in use: nintendo`). Our HUD button textures and the pause legend do
+  not need it. The Reinstall / Apply settings button rewrites the mod folder without the font.
+- **Merged mods.** A mod merger joins the ExeFS patches of every mod into one IPS inside the mod folder. Rekarina's converter (`tools/exefs_patches.py`) takes a patch file whole: one record it cannot lift (for example a code change that alters the CPU flags differently from the game, as `young-link-rides-epona`'s patch at `main+0x482DFC` does) makes it reject the file, and our hooks go with it (`rekarina_patch_failed`). Before the conversion the app moves every record that is not ours (our sites are the ones of the payload's `ours.ips`) into `exefs/<id>-other-mods.ips`, which the converter classifies as *other* and skips. Our file is byte for byte the payload's. The other mod's romfs part keeps working; its code patch cannot run on Rekarina anyway.
 - **Uninstall** restores `Rekarina.exe`, the old module, the moved mod code, the status files and the mod order,
   then deletes `<game>/.shb-rekarina`.
-- In the app, **Install / Apply settings**, **Rebuild game**, **Uninstall** and **Play** (opens `Rekarina.exe`) work
-  exactly as for Longshot.
+- In the app, **Install / Apply settings**, **Recompile**, **Reinstall and recompile**, **Uninstall** and **Play**
+  (opens `Rekarina.exe`) work exactly as for Longshot. **Recompile** lifts and compiles with the module that is in
+  `exefs/` (not the payload) and replaces `Rekarina.exe`; nothing else is touched.

@@ -23,8 +23,10 @@
 #include "dispatch.h"
 #include "hud_names.h"
 #include "config.h"
+#include "enemybar.h"
 #include "remap.h"
 #include "gd_index.h"
+#include "clock.h"
 
 typedef unsigned long long u64;
 typedef unsigned char u8;
@@ -95,10 +97,18 @@ static char g_anames[SEG_N][16] = {"PaShbSeg_000", "PaShbSeg_001", "PaShbSeg_002
 static const u64 g_phash[SEG_N] = {HASH_PART0, HASH_PART1, HASH_PART2, HASH_PART3, HASH_PART4, HASH_PART5, HASH_PART6, HASH_PART7, HASH_PART8, HASH_PART9, HASH_PART10, HASH_PART11, HASH_PART12, HASH_PART13, HASH_PART14, HASH_PART15, HASH_PART16, HASH_PART17, HASH_PART18, HASH_PART19, HASH_PART20, HASH_PART21, HASH_PART22, HASH_PART23, HASH_PART24, HASH_PART25, HASH_PART26, HASH_PART27, HASH_PART28, HASH_PART29, HASH_PART30, HASH_PART31, HASH_PART32, HASH_PART33, HASH_PART34, HASH_PART35, HASH_PART36, HASH_PART37, HASH_PART38, HASH_PART39, HASH_PART40, HASH_PART41, HASH_PART42, HASH_PART43, HASH_PART44, HASH_PART45, HASH_PART46, HASH_PART47, HASH_PART48, HASH_PART49, HASH_PART50, HASH_PART51, HASH_PART52, HASH_PART53, HASH_PART54, HASH_PART55, HASH_PART56, HASH_PART57, HASH_PART58, HASH_PART59, HASH_PART60, HASH_PART61, HASH_PART62, HASH_PART63, HASH_PART64, HASH_PART65, HASH_PART66, HASH_PART67, HASH_PART68, HASH_PART69, HASH_PART70, HASH_PART71, HASH_PART72, HASH_PART73, HASH_PART74, HASH_PART75, HASH_PART76, HASH_PART77, HASH_PART78, HASH_PART79, HASH_PART80, HASH_PART81, HASH_PART82, HASH_PART83, HASH_PART84, HASH_PART85, HASH_PART86, HASH_PART87, HASH_PART88, HASH_PART89, HASH_PART90, HASH_PART91, HASH_PART92, HASH_PART93, HASH_PART94, HASH_PART95, HASH_PART96, HASH_PART97, HASH_PART98, HASH_PART99, HASH_PART100, HASH_PART101, HASH_PART102, HASH_PART103, HASH_PART104, HASH_PART105, HASH_PART106, HASH_PART107, HASH_PART108, HASH_PART109, HASH_PART110, HASH_PART111, HASH_PART112, HASH_PART113, HASH_PART114, HASH_PART115, HASH_PART116, HASH_PART117, HASH_PART118, HASH_PART119, HASH_PART120, HASH_PART121, HASH_PART122, HASH_PART123, HASH_PART124, HASH_PART125, HASH_PART126, HASH_PART127};
 #ifdef BUTTON_MAPPING      /* built with features/button_mapping */
 int hud_shield_parts(void);
-#define PART_TOT (g_shbcfg.button_mapping ? (hud_shield_parts() ? PART_N : PART_BASE) : 0)   /* parts appended to PlayerStatus_00 */
-#define BTNMAP (g_shbcfg.button_mapping != 0)
+/* The remap (button_mapping) and its item side (hud_custom_items) are two switches: without the item side our item
+ * buttons are not built at all and the game's own item HUD is what the player sees. */
+#define BMREMAP (g_shbcfg.button_mapping != 0)
+/* The parts exist only if they were built: the layout is made once, so what the config said THEN decides how many
+ * there are (g_parts_tot, latched when PlayerStatus_00 is built). The in-game menu may flip the switches afterwards:
+ * switching the item side off hides the parts at once; switching it on shows them at the next build. */
+static u32 g_parts_tot;
+#define BTNMAP (BMREMAP && g_shbcfg.hud_custom_items != 0 && g_parts_tot != 0)
+#define PART_TOT g_parts_tot   /* parts appended to PlayerStatus_00 */
 #else
 #define PART_TOT 0         /* built without features/button_mapping: no button parts at all */
+#define BMREMAP 0
 #define BTNMAP 0
 #endif
 static const char *part_name(u32 i) { return g_pnames[i % SEG_N]; }
@@ -230,14 +240,19 @@ static void extend_pools(u8 *root, u32 add) {
  * Each field has two panes (field f uses panes f and f + FLD_N): the text is written to the hidden one. */
 #define FLD_N 7
 #define TXT_N (FLD_N * 2)
+/* One text pane beyond the field pairs: the boss name of the global bar. It never takes part in the
+ * hidden-twin pairing (put_text only uses f + FLD_N * front, f < FLD_N), so it is written directly. */
+#define TXT_BOSS TXT_N
+#define TXT_TOT (TXT_N + 1)
 static const char g_font_normal[] = "Normal";
 static const char g_font_ext[] = "External_00";   /* the button-glyph font */
-static char g_tnames[TXT_N][16] = {"T_ShbTxt_00", "T_ShbTxt_01", "T_ShbTxt_02", "T_ShbTxt_03",
+static char g_tnames[TXT_TOT][16] = {"T_ShbTxt_00", "T_ShbTxt_01", "T_ShbTxt_02", "T_ShbTxt_03",
                                    "T_ShbTxt_04", "T_ShbTxt_05", "T_ShbTxt_06", "T_ShbTxt_07",
                                    "T_ShbTxt_08", "T_ShbTxt_09", "T_ShbTxt_10", "T_ShbTxt_11",
-                                   "T_ShbTxt_12", "T_ShbTxt_13"};
-static const u64 g_thash[TXT_N] = {HASH_TXT0, HASH_TXT1, HASH_TXT2, HASH_TXT3, HASH_TXT4, HASH_TXT5, HASH_TXT6,
-                                   HASH_TXT7, HASH_TXT8, HASH_TXT9, HASH_TXT10, HASH_TXT11, HASH_TXT12, HASH_TXT13};
+                                   "T_ShbTxt_12", "T_ShbTxt_13", "T_ShbTxt_14"};
+static const u64 g_thash[TXT_TOT] = {HASH_TXT0, HASH_TXT1, HASH_TXT2, HASH_TXT3, HASH_TXT4, HASH_TXT5, HASH_TXT6,
+                                   HASH_TXT7, HASH_TXT8, HASH_TXT9, HASH_TXT10, HASH_TXT11, HASH_TXT12, HASH_TXT13,
+                                   HASH_TXT14};
 /* Picture panes. Each gets its own copy of the textured material of P_SubItemBg_00 with the game's
  * texture named below (all in the Common texture archive):
  *  0..3  clock plate:  fill, fill mirrored, edge, edge mirrored   (NumBaseSide_00 / _01, the plate of
@@ -262,7 +277,15 @@ static const u64 g_thash[TXT_N] = {HASH_TXT0, HASH_TXT1, HASH_TXT2, HASH_TXT3, H
 #define BAR_SEG 16
 #define BAR_N (BAR_SEG0 + BAR_SEG)
 #define PIC_BG (PIC_BAR + BAR_N)            /* simple layout: the translucent bar behind the four blocks */
-#define PIC_N (PIC_BG + 1)
+/* Enemy / boss health bars (core/enemybar.c). Appended after the plates so every existing index keeps its
+ * meaning. Flat white panes like the stamina bar, placed and tinted every frame; they ride in the stamina
+ * ring's pane group, whose origin is the screen centre - the same space the world projection produces. */
+#define EB_SLOTS 8                          /* bars drawn at once (the nearest on-screen enemies) */
+#define PIC_EB (PIC_BG + 1)                 /* 2 * EB_SLOTS: track + fill, per slot */
+#define PIC_BOSS (PIC_EB + EB_SLOTS * 2)    /* the global boss bar: track + fill */
+#define PIC_BOSS_TRACK PIC_BOSS
+#define PIC_BOSS_FILL (PIC_BOSS + 1)
+#define PIC_N (PIC_BOSS + 2)
 static char g_pinames[PIC_N][16];           /* "P_ShbPic_000".. filled by pic_names() */
 static const u64 g_pihash[400] = {HASH_PIC_LIST};   /* CityHash64 of "P_ShbPic_000".. (tools/build_core.py) */
 _Static_assert(PIC_N <= 400, "more picture panes than generated hashes");
@@ -569,6 +592,7 @@ static int action_field(u32 field) { return field == 4 || field == 5; }
  * is (local corner offset L: position = base + (1 - s) * L). A position another writer set (a widescreen
  * planner) becomes the new base, so it is never undone. At 100% nothing is written. */
 static u64 pane_record(u64 frame, const char *name);
+static u64 layout_pane(u64 layout, const char *name);
 static void place(u64 rec, float x, float y, float sx, float sy, float rot);
 static const char HG_NAME[2][20] = {"N_ShbActions_00", "N_ShbCounters_00"};
 static const float HG_CORNER[2][2] = {{120.0f, 1080.0f}, {-120.0f, -1080.0f}};   /* top right / bottom left */
@@ -597,7 +621,7 @@ static void hud_group_scale(u64 frame) {
 static int counter_picture(u32 k) { return k < RT1 || (k >= PIC_COLL && k < PIC_BAR); }
 
 static int group_hud_panes(u8 *root, u8 *first, u32 nc, u32 parts, u8 **part_desc) {
-    const u32 pics = nc + parts, texts = pics + PIC_N, groups = texts + TXT_N;
+    const u32 pics = nc + parts, texts = pics + PIC_N, groups = texts + TXT_TOT;
     const float origins[] = {ACTIONS_X, counters_x(), 0.0f};
     static const char names[3][20] = {"N_ShbActions_00", "N_ShbCounters_00", "N_ShbStaminaRing_00"};   /* arrays, not pointers */
     const u64 hashes[] = {0xe209072c44f5dda5ULL, 0xf44ec55ca35671a1ULL, 0xac10de115037b4caULL};
@@ -613,7 +637,9 @@ static int group_hud_panes(u8 *root, u8 *first, u32 nc, u32 parts, u8 **part_des
     }
     /* The UIL stores a parent's descendants in one contiguous subtree.
      * Picture, text and part table indices stay independent of this order. */
-    u32 order[PART_N + PIC_N + TXT_N + 3], next = 0;
+    /* slack: the group entries are counted twice below, and a count that lands exactly on the size used to make
+     * an off-by-one write into the next array. */
+    u32 order[PART_N + PIC_N + TXT_TOT + 8], next = 0;
     order[next++] = groups;
     for (u32 k = 0; k < parts; k++) order[next++] = nc + k;
     for (u32 k = 0; k < TXT_N; k++) if (action_field(k % FLD_N)) order[next++] = texts + k;
@@ -626,12 +652,17 @@ static int group_hud_panes(u8 *root, u8 *first, u32 nc, u32 parts, u8 **part_des
     /* Keep the ring's hundreds of dots from filling the root's edge-planner slots. */
     order[next++] = groups + 2;
     for (u32 k = RT1; k < PIC_COLL; k++) order[next++] = pics + k;
+    /* enemy and boss bars + the boss name: same group (origin 0,0 = screen centre, the space the world
+     * projection produces), so their coordinates are absolute screen offsets. */
+    for (u32 k = PIC_EB; k < PIC_N; k++) order[next++] = pics + k;
+    order[next++] = texts + TXT_BOSS;
     const u32 ring_end = next;
     for (u32 k = PIC_BAR; k < PIC_BG; k++) order[next++] = pics + k;   /* the stamina bar keeps its own coordinates */
 
     for (u32 j = 0; j < 3; j++) {
         u64 *table = (u64 *)q(root, 0x20 + j * 8);
-        u64 reordered[PART_N + PIC_N + TXT_N + 3];
+        u64 reordered[PART_N + PIC_N + TXT_TOT + 8];
+        if (next > PART_N + PIC_N + TXT_TOT + 8) next = PART_N + PIC_N + TXT_TOT + 8;   /* never past the array */
         for (u32 k = 0; k < next; k++) reordered[k] = table[order[k]];
         memcpy(table + nc, reordered, next * sizeof(*table));
     }
@@ -688,7 +719,7 @@ static u8 *build_root(const u8 *r) {
         *(float *)(cdk[k] + 32) = 0.0f;
         *(u32 *)(pdk[k] + 64) = nc + k;               /* part -> index of its pane */
     }
-    *(u32 *)(first + 52) = nc + PART_TOT + PIC_N + TXT_N;
+    *(u32 *)(first + 52) = nc + PART_TOT + PIC_N + TXT_TOT;
     for (u32 t = 0; t < 2; t++) {
         u32 off = t ? 0xC0 : 0x20, n = t ? np : nc;
         for (u32 j = 0; j < 3; j++) {
@@ -742,7 +773,7 @@ static u8 *build_root(const u8 *r) {
                 !tbl_add(root, 0x60, g_pinames[k], pd, g_pihash[k])) { g_hud_dbg[9] = MARK | 5; return 0; }
         }
         npane += PIC_N; nb += PIC_N;
-        for (u32 t = 0; t < TXT_N; t++) {
+        for (u32 t = 0; t < TXT_TOT; t++) {
             u8 *cd = pool_clone((const void *)((const u64 *)q(r, 0x28))[ci], 68);
             u8 *bd = pool_clone((const void *)((const u64 *)q(r, 0x48))[bi], 0x88);
             u8 *td = pool_clone((const void *)((const u64 *)q(r, 0x88))[ti], 0xA8);
@@ -769,12 +800,12 @@ static u8 *build_root(const u8 *r) {
         u32 oc = w(r, 0x210);
         const u8 *op = (const u8 *)q(r, 0x208);
         if (op && oc == w(r, 0x58)) {
-            int *na = pool_alloc((oc + PIC_N + TXT_N) * 4);
+            int *na = pool_alloc((oc + PIC_N + TXT_TOT) * 4);
             if (!na) { g_hud_dbg[9] = MARK | 5; return 0; }
             memcpy(na, op, oc * 4);
-            for (u32 k = 0; k < PIC_N + TXT_N; k++) na[oc + k] = -1;
+            for (u32 k = 0; k < PIC_N + TXT_TOT; k++) na[oc + k] = -1;
             *(u64 *)(root + 0x208) = (u64)na;
-            *(u32 *)(root + 0x210) = oc + PIC_N + TXT_N;
+            *(u32 *)(root + 0x210) = oc + PIC_N + TXT_TOT;
         } else g_hud_dbg[9] = MARK | 7;
     }
     if (!group_hud_panes(root, first, nc, PART_TOT, pdk)) {
@@ -830,20 +861,41 @@ static struct { const u8 *src; u8 *copy; u32 kind; } g_res[140];
 static u32 g_res_n;
 static struct { void *handle; u8 config[0x100]; } g_calls[64];
 static u32 g_calls_n;
+static u32 g_ui_refused;   /* layouts whose metadata did not look like one of ours: left alone */
+
+/* Before touching a layout's metadata: the two descriptor lists we index must be real, every list
+ * pointer the build reads must be a guest pointer (or null) and the counts must fit. A build that
+ * changes the format, or a half-built layout, then gets its own config back instead of a copy we
+ * fabricated from garbage. */
+static int ui_shape_ok(const u8 *r) {
+    static const u32 lists[6] = {0x20, 0x28, 0x40, 0x80, 0xC0, 0xC8};
+    if (w(r, 0x38) > 128u || w(r, 0xD8) > 128u) return 0;
+    for (u32 i = 0; i < 6; i++) {
+        u64 p = q(r, lists[i]);
+        if (p && !vptr(p)) return 0;
+    }
+    return q(r, 0x28) && q(r, 0xC8);          /* the lists build_root() indexes by name */
+}
 
 u64 g_prep_dbg[20] = {1};   /* per part: handle, config, handle+0x28, handle+0x38 */
 
 void *hud_prepare(void *handle, u8 *config) {
     g_hud_dbg[8] += 1;
+    if (!vptr((u64)config) || !vptr((u64)handle)) return config;   /* not the call we think it is */
     const u8 *r = (const u8 *)q(config, 0);
-    if (!r || w(r, 0) != 0x004C4955u) return config;   /* "UIL\0" */
+    if (!r || !vptr((u64)r) || w(r, 0) != 0x004C4955u) return config;   /* "UIL\0" */
+    if (!ui_shape_ok(r)) { g_hud_dbg[11] = MARK | ++g_ui_refused; return config; }
     const char *asset = (const char *)q(r, 0x18);
     const char *inst = (const char *)q(handle, 0x30);
+    if (!asset || !vptr((u64)asset)) return config;
+    if (inst && !vptr((u64)inst)) inst = 0;
+    if (str_eq(asset, "PlayerStatus_00"))
+        g_parts_tot = BMREMAP && g_shbcfg.hud_custom_items ? (hud_shield_parts() ? PART_N : PART_BASE) : 0;
     u32 kind = str_eq(asset, "PlayerStatus_00") ? 1 : BTNMAP && str_eq(asset, "PaItemMenu_00") ? 3 :
                BTNMAP && str_eq(asset, "PlusMenu_00") ? 4 :
                g_shbcfg.hud_map_hearts && str_eq(asset, "PaMapCollectNum_00") ? 5 : 0;
     /* one of our slot buttons: its nested Pa_ReplaceIcon_00 is built next and gets the private copy */
-    for (u32 k = 0; !kind && k < (u32)PART_TOT; k++)
+    for (u32 k = 0; inst && !kind && k < (u32)PART_TOT; k++)
         if (str_eq(inst, part_name(k))) { g_repicon_armed = 1; return config; }
     if (!kind && g_repicon_armed && str_eq(asset, "PaReplaceIcon_00")) { g_repicon_armed = 0; g_repicon_dbg[1]++; kind = 2; }
     if (!kind) return config;
@@ -908,8 +960,7 @@ void hud_set_slot(u32 i, float icon, float count, float show) {
 
 static u64 ptr(u64 p, u32 off) { return *(u64 *)(p + off); }
 
-static u64 pane_record(u64 frame, const char *name) {
-    u64 layout = ptr(frame, 0x80);
+static u64 layout_pane(u64 layout, const char *name) {
     if (!layout || !vptr(layout)) return 0;
     const u8 *r = (const u8 *)ptr(layout, 0xF8);
     if (!r || !vptr((u64)r)) return 0;
@@ -918,6 +969,7 @@ static u64 pane_record(u64 frame, const char *name) {
     if (i < 0 || !arr || !vptr(arr)) return 0;
     return arr + (u64)i * 0xB0;
 }
+static u64 pane_record(u64 frame, const char *name) { return layout_pane(ptr(frame, 0x80), name); }
 
 static void set_pane_show(u64 pane, float scale_y) {
     *(float *)(pane + 0x64) = scale_y;   /* local Y scale: 0 hides */
@@ -1188,15 +1240,19 @@ static const float RAY_DX[8] = {0.0f, 0.70711f, 1.0f, 0.70711f, 0.0f, -0.70711f,
 static const float RAY_DY[8] = {1.0f, 0.70711f, 0.0f, -0.70711f, -1.0f, -0.70711f, 0.0f, 0.70711f};
 u32 g_hud_show[2] = {0x10000000u, 0x10000000u};   /* clock, rupees: 1 = drawn this frame */
 static u64 g_pic_rec[PIC_N];
-/* Simple layout's bar (plates == 2), tunable live with tools/hud_tune.py: 0 = x shift, 1 = extra width on the
- * right (negative shortens), 2 = alpha, 3 = height. */
+/* Simple layout's bar (plates == 2), tunable live with tools/hud_tune.py: 0 = x shift (tuned so the bar's left
+ * edge sits against the screen), 1 = room right of the last number, 2 = alpha, 3 = height. The width follows the
+ * row that is drawn (plates_update). */
 float g_bg_tune[4] = {-165.0f, 10.0f, 0.42f, 1.05f};
+float g_hud_bg_dbg[4];   /* diagnostic: the simple bar's x0 / x1 and the first / last visible block x */
 static u32 g_plates_shown;
 static void bar_reset(void);
+static void ebar_reset(void);
 /* the layout was rebuilt: drop cached pane records and force the texts to be set again */
 static void plates_reset(void) {
     for (u32 k = 0; k < PIC_N; k++) g_pic_rec[k] = 0;
     bar_reset();
+    ebar_reset();
     for (u32 f = 0; f < FLD_N; f++) { g_tlast[f][0] = (char)0xFF; g_tpend[f] = 0; g_tfront[f] = 0; }
     g_plates_shown = 0;
 }
@@ -1205,7 +1261,7 @@ static void plates_hide(u64 frame) {
         u64 rec = g_pic_rec[k];
         if (rec) place(rec, *(float *)(rec + 0x6C), g_hudp[2], 0.0f, 0.0f, 0.0f);
     }
-    for (u32 t = 0; t < TXT_N; t++) {
+    for (u32 t = 0; t < TXT_TOT; t++) {
         u64 rec = pane_record(frame, g_tnames[t]);
         if (rec) place(rec, *(float *)(rec + 0x6C), g_hudp[2], 0.0f, 0.0f, 0.0f);
     }
@@ -1284,6 +1340,18 @@ static int picked_has(u64 h) {
     for (u32 i = 0; i < g_picked_n; i++) if (g_picked[i] == h) return 1;
     return 0;
 }
+/* A slot of the manager's save-image array (mgr+0xE00, 8 of them) can hold a value that still looks
+ * like an address, and vptr alone lets it through: on Longshot with HylianSurvivors installed slot 5
+ * read 0x114a7366a43 (1.1 TB, past the heap end) and the magic read below faulted (0xc0000005, thread
+ * BaseProcExecutor, LR hud_on_code+0x358 -> kset_refresh). A save image is a heap object the game's
+ * allocator hands out whole-word aligned, in the heap the manager itself lives in, so both gates are
+ * safe to demand: an odd or far-away value is noise in the array, never an image. */
+#define KSET_SLOT_SPAN 0x400000000ull          /* 16 GB: the manager's heap, generously */
+static int kset_slot(u64 mgr, u64 p) {
+    if (!vptr(p) || (p & 7ull)) return 0;
+    u64 d = p > mgr ? p - mgr : mgr - p;
+    return d <= KSET_SLOT_SPAN;
+}
 static void kset_refresh(void) {
     u64 mgr = *(volatile u64 *)GAMEDATA_MGR;
     if (!vptr(mgr)) return;
@@ -1291,7 +1359,7 @@ static void kset_refresh(void) {
     u32 seen = 0;
     for (u32 i = 0; i < 8; i++) {                    /* save descriptor array at +0xE00 */
         u64 p = *(volatile u64 *)(mgr + 0xe00ull + (u64)i * 0x80ull);
-        if (!vptr(p)) continue;                      /* stale/freed slot: the manager array can hold garbage */
+        if (!kset_slot(mgr, p)) continue;            /* stale/freed slot: the manager array can hold garbage */
         u32 magic = *(volatile u32 *)p, d = *(volatile u32 *)(p + 8);
         if (magic == 0x01020304u && d > 0x20u && d < 0x100000u) { seen++; if (!buf) buf = p; }
     }
@@ -1413,6 +1481,19 @@ static u32 hud_clock_text(char *b, int sec) {
     b[n] = 0;
     return n;
 }
+/* The simple / plain row is packed, so a fixed icon offset is wrong: a short number left its icon far away and a
+ * long one ran past the end of the soft bar. The texts are measured (digit advance at the current text scale) and
+ * the icons sit right before their numbers; the bar is then placed over what was actually drawn. */
+static float g_row_l, g_row_r;      /* extents of the visible row this frame (layout units) */
+static float row_text_w(const char *s, float adv) {
+    float w = 0.0f;
+    for (u32 i = 0; s[i]; i++) w += (s[i] >= '0' && s[i] <= '9') ? adv : adv * 0.62f;
+    return w;
+}
+static void row_ext(float x, float half) {
+    if (x - half < g_row_l) g_row_l = x - half;
+    if (x + half > g_row_r) g_row_r = x + half;
+}
 static void plates_update(u64 frame) {
     for (u32 k = 0; k < PIC_N; k++)
         if (!g_pic_rec[k]) g_pic_rec[k] = pane_record(frame, g_pinames[k]);
@@ -1420,7 +1501,13 @@ static void plates_update(u64 frame) {
     u32 active = player_active() != 0;
     static u32 g_last_hm = 0xFFFFFFFFu;
     u32 hm = g_shbcfg.hud_mode;
-    if (hm != g_last_hm) { if (g_plates_shown) plates_hide(frame); g_last_hm = hm; }
+    /* the in-game menu changes these live: what is no longer drawn must be put away once (every pane keeps the last
+     * place it was given) */
+    static u32 g_last_sig = 0xFFFFFFFFu;
+    u32 sig = (g_shbcfg.hud_rupees ? 1u : 0u) | (g_shbcfg.hud_clock ? 2u : 0u) | (g_shbcfg.hud_collectibles ? 4u : 0u);
+    for (u32 i = 0; i < 4; i++) sig = sig * 31u + (u32)(unsigned short)g_shbcfg.hud_x[i];
+    sig = sig * 31u + g_shbcfg.hud_plates;
+    if (hm != g_last_hm || sig != g_last_sig) { if (g_plates_shown) plates_hide(frame); g_last_hm = hm; g_last_sig = sig; }
     if (!active) {
         g_hud_show[0] = g_hud_show[1] = 0x10000000u;
         if (g_plates_shown) { plates_hide(frame); g_plates_shown = 0; }
@@ -1460,15 +1547,38 @@ static void plates_update(u64 frame) {
     u32 show_s = active && g_shbcfg.hud_collectibles && bxs != -32768;
     u32 show_h = active && g_shbcfg.hud_collectibles && bxh != -32768;
     const float counter_origin = counters_x();
-    if (plates == 2) {   /* simple: one soft translucent bar behind the row of counters */
-        int xl = bxr != -32768 ? bxr : bxc;
-        int xr = bxh != -32768 ? bxh : (bxs != -32768 ? bxs : bxc);
-        float x0 = (float)xl - 233.0f + g_bg_tune[0], x1 = (float)xr + 213.0f + g_bg_tune[0] + g_bg_tune[1];
-        place(g_pic_rec[PIC_BG], (x0 + x1) * 0.5f - counter_origin, BY, (x1 - x0) / 100.0f, g_bg_tune[3], 0.0f);
-        tint_rec(g_pic_rec[PIC_BG], 0.0f, 0.0f, 0.0f, g_bg_tune[2]);
-    } else {
-        place(g_pic_rec[PIC_BG], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (sec < 0) sec = 0;
+    sec %= 86400;
+    /* every text this frame, with its width: the packed row needs both before it can place an icon or the bar */
+    char clk_txt[16], rup_a[16], rup_b[16], sk_txt[16], hp_txt[16];
+    hud_clock_text(clk_txt, sec);
+    int cur = 0, mxv = 0;
+    if (rup) hud_rupee_values(&cur, &mxv);
+    u32 na = put_int(rup_a, cur), nb = 0;
+    rup_a[na] = 0;
+    rup_b[nb++] = '/';
+    nb += put_int(rup_b + nb, mxv);
+    rup_b[nb] = 0;
+    u32 sna = put_int(sk_txt, (int)sd), hna = put_int(hp_txt, (int)hd);
+    sk_txt[sna++] = '/'; sna += put_int(sk_txt + sna, (int)st); sk_txt[sna] = 0;
+    hp_txt[hna++] = '/'; hna += put_int(hp_txt + hna, (int)ht); hp_txt[hna] = 0;
+    float w_rup_a = adv * (float)na, w_rup_b = adv * ((float)(nb - 1) + 0.55f);
+    float w_rup = w_rup_a + w_rup_b;
+    float w_clk = row_text_w(clk_txt, adv);
+    float w_sk = row_text_w(sk_txt, adv), w_hp = row_text_w(hp_txt, adv);
+    const u32 packed = plates != 1;      /* simple / plain: the row is packed, no wide plates */
+    const float ICON_GAP = 30.0f;        /* layout units between an icon's centre and its number */
+    const float ICON_HALF = 26.0f;       /* what an icon takes on each side, for the bar */
+    float ix_r = (float)bxr + ioff, ix_c = (float)bxc + ioff2;
+    float ix_s = (float)bxs + ioff2, ix_h = (float)bxh + ioff2;
+    if (packed) {
+        ix_r = (float)bxr + txo - w_rup * 0.5f - ICON_GAP;
+        ix_c = (float)bxc + txo - w_clk * 0.5f - ICON_GAP;
+        ix_s = (float)bxs + txo - w_sk * 0.5f - ICON_GAP;
+        ix_h = (float)bxh + txo - w_hp * 0.5f - ICON_GAP;
     }
+    g_row_l = 1.0e9f; g_row_r = -1.0e9f;
+    if (plates != 2) place(g_pic_rec[PIC_BG], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);   /* the bar goes last, from the row */
     if (plates == 1 && show_r) {
         float cx = (float)bxr;
         for (u32 j = 0; j < 4; j++) {
@@ -1503,20 +1613,21 @@ static void plates_update(u64 frame) {
         int bi = sec2 ? bxh : bxs;
         if (bi == -32768 || !(sec2 ? show_h : show_s)) continue;
         u64 icn = g_pic_rec[PIC_COLL + 8 + sec2];
-        place(icn, (float)bi + ioff2 - counter_origin, BY, cisc, cisc, 0.0f);
+        float ix = sec2 ? ix_h : ix_s;
+        place(icn, ix - counter_origin, BY, cisc, cisc, 0.0f);
         tint_rec(icn, 1.0f, 1.0f, 1.0f, 1.0f);
+        if (packed) { row_ext(ix, ICON_HALF); row_ext((float)bi + txo, (sec2 ? w_hp : w_sk) * 0.5f); }
     }
     if (show_r) {
-        place(g_pic_rec[8], (float)bxr + ioff - counter_origin, BY, isc, isc, 0.0f);
+        place(g_pic_rec[8], ix_r - counter_origin, BY, isc, isc, 0.0f);
         tint_rec(g_pic_rec[8], 1.0f, 1.0f, 1.0f, 1.0f);
+        if (packed) { row_ext(ix_r, ICON_HALF); row_ext((float)bxr + txo, w_rup * 0.5f); }
     }
-    if (sec < 0) sec = 0;
-    sec %= 86400;
     if (plates || g_shbcfg.hud_mode >= 1) {   /* wide plate, or the simple / plain row (no plate) */
         u32 day = sec >= 6 * 3600 && sec < 18 * 3600;
         if (P[16] > 0.5f) day = P[16] < 1.5f;
         u32 sun = show_c && day, moon = show_c && !day;
-        float ix = show_c ? (float)bxc + ioff2 : counter_origin, iy = BY;
+        float ix = show_c ? ix_c : counter_origin, iy = BY;
         float ssc = plates == 1 ? 1.0f : isc;
         float ray = plates == 1 ? P[12] : P[12] * (isc / P[6]);
         float msc = plates == 1 ? P[17] : isc;
@@ -1524,6 +1635,7 @@ static void plates_update(u64 frame) {
         float mof = plates == 1 ? P[14] : P[14] * (isc / P[6]);
         static const float SUN[3] = {1.0f, 0.86f, 0.42f};
         place(g_pic_rec[9], ix - counter_origin, iy, sun ? ssc : 0.0f, sun ? ssc : 0.0f, 0.0f);
+        if (packed && show_c) { row_ext(ix, ICON_HALF); row_ext((float)bxc + txo, w_clk * 0.5f); }
         tint_rec(g_pic_rec[9], SUN[0], SUN[1], SUN[2], 1.0f);
         for (u32 j = 0; j < 8; j++) {
             u64 rec = g_pic_rec[10 + j];
@@ -1542,35 +1654,26 @@ static void plates_update(u64 frame) {
     static const float GREEN[3] = {0.38f, 0.95f, 0.25f};
     /* text panes are centre-aligned: P[7] is the centre of the text area (right of the icon) */
     float ty = P[8];
-    {   /* clock */
-        char b[16];
-        hud_clock_text(b, sec);
-        put_text(frame, 0, b, (float)bxc + txo, BY + ty, show_c, WHITE);
-    }
-    {   /* rupees: current / wallet capacity */
-        int cur, mx;
-        hud_rupee_values(&cur, &mx);
-        char a[16], b[16];
-        u32 na = put_int(a, cur), nb = 0;
-        a[na] = 0;
-        b[nb++] = '/';
-        nb += put_int(b + nb, mx);
-        b[nb] = 0;
-        /* "1234/5000" centred on tx as a whole: green part and white part side by side (fixed digit advance;
-        * ("/" is narrower than a digit: it counts as SLASH_W digits) */
-        const float SLASH_W = 0.55f;
-        float wa = (float)na, wb = (float)(nb - 1) + SLASH_W;
+    put_text(frame, 0, clk_txt, (float)bxc + txo, BY + ty, show_c, WHITE);   /* clock */
+    {   /* rupees: current / wallet capacity, centred as a whole (green part and white part side by side) */
         float tx = (float)bxr + txo;
-        float x0 = tx - adv * (wa + wb) * 0.5f;
-        put_text(frame, 1, a, x0 + adv * wa * 0.5f, BY + ty, show_r, GREEN);
-        put_text(frame, 2, b, x0 + adv * (wa + wb * 0.5f), BY + ty, show_r, WHITE);
+        float x0 = tx - w_rup * 0.5f;
+        put_text(frame, 1, rup_a, x0 + w_rup_a * 0.5f, BY + ty, show_r, GREEN);
+        put_text(frame, 2, rup_b, x0 + w_rup_a + w_rup_b * 0.5f, BY + ty, show_r, WHITE);
     }
-    {   /* per-area Skulltulas / heart pieces: collected / total, one section each */
-        char b[16]; u32 n;
-        n = put_int(b, (int)sd); b[n++] = '/'; n += put_int(b + n, (int)st); b[n] = 0;
-        put_text(frame, 3, b, (float)bxs + txo, BY + ty, show_s, WHITE);
-        n = put_int(b, (int)hd); b[n++] = '/'; n += put_int(b + n, (int)ht); b[n] = 0;
-        put_text(frame, 6, b, (float)bxh + txo, BY + ty, show_h, WHITE);
+    put_text(frame, 3, sk_txt, (float)bxs + txo, BY + ty, show_s, WHITE);    /* Skulltulas */
+    put_text(frame, 6, hp_txt, (float)bxh + txo, BY + ty, show_h, WHITE);    /* heart pieces */
+    /* The simple layout's soft bar goes over what is drawn, not over fixed blocks (a counter turned off takes its
+     * room with it, so the bar shrinks and follows the row). */
+    if (plates == 2 && g_row_r > g_row_l) {
+        /* The left edge stays where it was tuned (against the screen edge, so the row keeps its corner) and
+         * the right one follows what is drawn. */
+        int xl = bxr != -32768 ? bxr : (bxc != -32768 ? bxc : (bxs != -32768 ? bxs : bxh));
+        float x0 = (float)xl - 233.0f + g_bg_tune[0], x1 = g_row_r + 34.0f + g_bg_tune[1];
+        if (x1 < x0 + 120.0f) x1 = x0 + 120.0f;
+        place(g_pic_rec[PIC_BG], (x0 + x1) * 0.5f - counter_origin, BY, (x1 - x0) / 100.0f, g_bg_tune[3], 0.0f);
+        tint_rec(g_pic_rec[PIC_BG], 0.0f, 0.0f, 0.0f, g_bg_tune[2]);
+        g_hud_bg_dbg[0] = x0; g_hud_bg_dbg[1] = x1; g_hud_bg_dbg[2] = g_row_l; g_hud_bg_dbg[3] = g_row_r;
     }
 }
 static void txt_update(u64 frame) {
@@ -2029,6 +2132,27 @@ static int g_zr_index = -1;
 int hud_zr_item(void) { return g_zr_index; }
 static int g_zr_hold;
 void hud_zr_hold(int hold) { g_zr_hold = hold; }   /* features/button_mapping: a slot item borrows the item box */
+/* The ZR item the game's box is about to get back (features/button_mapping gave it back on leaving the world, with a
+ * slot item still borrowed in it). The box takes a few frames to show it: until it does, the HUD frames that still run
+ * as the pause menu opens would read the borrowed item from it and keep it on this button into the menu. -2: none. */
+static int g_zr_expect = -2;
+static u32 g_zr_expect_n;
+static void zr_show(int item) {   /* the ZR button shows `item`: icon and index (the count follows the index) */
+    const char *nm = item_name(item);
+    const char *bn = bottle_icon(item);
+    if (bn) nm = bn;
+    if (!nm) return;
+    u32 i;
+    for (i = 0; i < 30 && nm[i]; i++) { g_zr_name[i] = nm[i]; g_sb_force[10][i] = nm[i]; }
+    g_zr_name[i] = 0; g_sb_force[10][i] = 0;
+    g_sb_force[10][31] = 0;   /* apply again */
+    g_zr_index = item;
+}
+void hud_zr_expect(int item) {
+    g_zr_expect = item;
+    g_zr_expect_n = 0;
+    if (item >= 0) zr_show(item);
+}
 static int box_item(void);
 static u32 box_value(void);
 static void zr_mirror(void) {
@@ -2044,6 +2168,17 @@ static void zr_mirror(void) {
         g_zr_name[0] = 0; g_zr_index = -1;
         if (!g_zr_hold) g_sb_force[10][0] = 1;   /* hidden */
         return;
+    }
+    /* A slot item is borrowing the box (features/button_mapping sets g_zr_hold): the box holds the borrowed
+     * item, but this button stands for the one that comes back. Freeze the icon AND the item index — before,
+     * only the icon was frozen, so the number followed the borrowed item (a slingshot in the box showed the
+     * deku stick's count while a stick was being used, and went back when the use ended). */
+    if (g_zr_hold) return;
+    /* The box was just given its ZR item back and still holds the borrowed one: keep the ZR item on the button until
+     * the box shows it (or for a few seconds at most: a pick made in the menu clears this, see hud_menu_zr). */
+    if (g_zr_expect >= 0) {
+        if (bi == g_zr_expect || ++g_zr_expect_n > 240u) g_zr_expect = -2;
+        else { zr_show(g_zr_expect); return; }
     }
     /* a bottle in the box: its own Enum value names the bottle (BottleA..E), the content is in the bottle record */
     int bp = bottle_box_pos(box_value());
@@ -2090,33 +2225,53 @@ u32 g_game_paused;
  * is not steady through the whole pause menu, so the + tracking counts too. */
 int hud_game_covered(void) { return g_game_paused || (hud_ingame_known() && !hud_ingame()); }
 /* Corner minimap (MapMenu_00): the layout is captured at its part instantiation (hook id 4) and its frame is
- * layout + 0xB0 (the PlayerStatus layout uses the same field). While playing, the scale of every map node is zeroed;
- * the map screen (hud_ingame() == 0) keeps them. */
+ * layout + 0xB0 (the PlayerStatus layout uses the same field). While playing the map's panes are moved DOWN out of
+ * the screen (position only: the scale is never touched) and put back where they were as soon as a menu covers the
+ * game. The map screen draws with these same panes, so zeroing their scale - what this did first - left the map
+ * screen blank; keeping the rest of the transform alone is what makes the corner map the only thing that goes. */
 static u64 g_map_frame, g_mm_frame;
 static u64 g_map_layout;
-u64 g_minimap_dbg[3];   /* 0: the captured MapMenu frame, 1/2: two of its pane records */
+u64 g_minimap_dbg[4];   /* 0: the captured MapMenu frame, 1/2: two of its pane records, 3: 1 while moved out */
 /* The nodes that make up the corner map: the paper map, its caps, the player arrow and map icons, the frame and the
  * world-map thumbnail. Arrays, not pointer tables (the module has no relocations). */
 #define MM_N 6
 static const char g_mm_names[MM_N][20] = {"N_MiniMap_00", "N_MiniMapCap_00", "N_Common_00",
                                           "N_MapIcon_00", "P_MiniMapFrame_00", "N_WorldMap_00"};
 static u64 g_mm_rec[MM_N];
+static float g_mm_y[MM_N];   /* the y each pane had when it was bound: the value to put back */
+static u32 g_mm_ok;          /* bit per pane: its y was saved */
+static u32 g_mm_off;         /* 1: the panes are moved out right now */
+#define MM_DOWN 4000.0f      /* enough to leave the screen from the corner it sits in (negative y goes down) */
 static void hide_minimap(void) {
     if (g_map_layout) {
         u64 f = ptr(g_map_layout, 0xB0);
         if (f && vptr(f) && ptr(f, 0x80) == g_map_layout) g_map_frame = f;
     }
     g_minimap_dbg[0] = g_map_frame;
-    if (!g_shbcfg.hide_minimap || !g_map_frame || !hud_ingame()) return;
-    if (g_mm_frame != g_map_frame) {
+    if (!g_map_frame) return;
+    if (g_mm_frame != g_map_frame) {   /* new frame: bind the panes and remember where they sit */
         g_mm_frame = g_map_frame;
-        for (u32 i = 0; i < MM_N; i++) g_mm_rec[i] = pane_record(g_map_frame, g_mm_names[i]);
+        g_mm_ok = 0; g_mm_off = 0;
+        for (u32 i = 0; i < MM_N; i++) {
+            g_mm_rec[i] = pane_record(g_map_frame, g_mm_names[i]);
+            if (g_mm_rec[i]) { g_mm_y[i] = *(float *)(g_mm_rec[i] + 0x70); g_mm_ok |= 1u << i; }
+        }
         g_minimap_dbg[1] = g_mm_rec[0]; g_minimap_dbg[2] = g_mm_rec[1];
     }
-    for (u32 i = 0; i < MM_N; i++) if (g_mm_rec[i]) {
-        *(float *)(g_mm_rec[i] + 0x60) = 0.0f; *(float *)(g_mm_rec[i] + 0x64) = 0.0f;
-        *(u32 *)g_mm_rec[i] |= 0x6F;
+    if (g_shbcfg.hide_minimap && hud_ingame()) {
+        for (u32 i = 0; i < MM_N; i++) if (g_mm_ok & (1u << i)) {
+            *(float *)(g_mm_rec[i] + 0x70) = g_mm_y[i] - MM_DOWN;
+            *(u32 *)g_mm_rec[i] |= 0x6F;
+        }
+        g_mm_off = 1;
+    } else if (g_mm_off) {            /* a menu covers the game (or the option was turned off) */
+        for (u32 i = 0; i < MM_N; i++) if (g_mm_ok & (1u << i)) {
+            *(float *)(g_mm_rec[i] + 0x70) = g_mm_y[i];
+            *(u32 *)g_mm_rec[i] |= 0x6F;
+        }
+        g_mm_off = 0;
     }
+    g_minimap_dbg[3] = g_mm_off;
 }
 /* Pause menu, Items tab: its caption panel (hooked at main+0x2CBD20) has byte +0x28 == 2 only while that tab is
  * open, and the highlighted cell's item index at +0x90 (our item numbering). The cell is owned when its
@@ -2377,6 +2532,7 @@ int hud_menu_decided(void) {
 }
 /* the game put an item in its box from the menu (A): show it on ZR now (the HUD box catches up on close) */
 void hud_menu_zr(int item) {   /* -1: empty */
+    g_zr_expect = -2;   /* a pick in the menu replaces what was expected back */
     if (g_zr_hold) return;
     char *dst = g_sb_force[10];
     const char *nm = item >= 0 ? item_name(item) : 0;
@@ -2421,7 +2577,7 @@ u64 g_mb_dbg[PART_N];
 static int bm_part_hidden(u32 k) {
     if (part_phys(k) >= PB_L3) return 1;   /* remap: the role is on no button (or on a stick: no HUD art) */
     if (g_shbcfg.bm_simple && (k == SB_X || k == SB_Y || k == SB_A || k == 9 || k >= SB_SHIELD)) return 1;
-    if (g_shbcfg.bm_l_mode && (k == SB_L || k == 7)) return 1;   /* L opens the item selector: no L button */
+    if (remap_l_selector() && (k == SB_L || k == 7)) return 1;   /* L opens the item selector: no L button */
     return 0;
 }
 /* Our parts are clones of the stock item box and each gets that box's UI control. The stock box's control has its
@@ -2524,6 +2680,10 @@ static void slots_draw(SlotBtn *set, const u64 *ctrls, u64 frame, const float *l
             *(u32 *)b->hide[8] |= 0x6F;
         }
         if (b->num_rec && cnt >= 0) {
+            /* Only when our value changes. Rewriting it every frame fights the game, which updates these count
+             * panes too (our clones repeat its names): the two values alternate and the number blinks. The
+             * game's own writes into our pane are caught in hud_on_settext, which puts ours back in the same
+             * call. */
             if (cnt != b->num_val) {
                 b->num_val = cnt;
                 u32 n = put_int(b->num_txt, cnt);
@@ -2629,7 +2789,7 @@ static void hud_menu_legend(u64 page) {
         for (u32 pr = 0; pr < 4; pr++) {
             u32 src = pr < 3 ? mb[pr] : PB_A, dst = remap_role_phys(SLOT_ROLE[pr]);
             pair_on[pr] = src < PB_N && dst < PB_L3 &&
-                          !(pr == 1 && (g_shbcfg.bm_l_mode || (g_shbcfg.manual_shield && !remap_on())));   /* L slot */
+                          !(pr == 1 && (remap_l_selector() || (g_shbcfg.manual_shield && !remap_on())));   /* L slot */
             if (!pair_on[pr]) { n_off++; continue; }
             char *ts = g_leg_txt[1 + pr * 3], *td = g_leg_txt[3 + pr * 3];
             u8 gs = (u8)(0x80 + GLYPH[src]), gd = (u8)(0x80 + GLYPH[dst]);
@@ -2700,11 +2860,21 @@ static void slots_update(u64 frame) {
     }   /* (the ZR icon is frozen while a slot borrows the box) */
     if (!g_stock_box_rec) g_stock_box_rec = pane_record(frame, "Pa_SelectItem_00");
     if (!g_stock_dots_rec) g_stock_dots_rec = pane_record(frame, "N_Shortcut_00");
-    for (u32 i = 0; i < 2 && g_sb_hide_stock && BTNMAP; i++) {
+    /* the game's own item box and dots: hidden while our item buttons are on; their scale is kept the first time and     * given back when the in-game menu switches the item side off (the game does not set it again by itself) */
+    static float s_orig[2][2];
+    static u64 s_orig_rec[2];
+    for (u32 i = 0; i < 2 && g_sb_hide_stock; i++) {
         u64 r = i ? g_stock_dots_rec : g_stock_box_rec;
         if (!r) continue;
-        *(float *)(r + 0x60) = 0.0f; *(float *)(r + 0x64) = 0.0f;
-        *(u32 *)r |= 0x6F;
+        if (BTNMAP) {
+            if (s_orig_rec[i] != r) { s_orig_rec[i] = r; s_orig[i][0] = *(float *)(r + 0x60); s_orig[i][1] = *(float *)(r + 0x64); }
+            *(float *)(r + 0x60) = 0.0f; *(float *)(r + 0x64) = 0.0f;
+            *(u32 *)r |= 0x6F;
+        } else if (s_orig_rec[i] == r) {
+            *(float *)(r + 0x60) = s_orig[i][0]; *(float *)(r + 0x64) = s_orig[i][1];
+            *(u32 *)r |= 0x6F;
+            s_orig_rec[i] = 0;
+        }
     }
     slots_draw(g_sb, g_sb_ctrl, frame, g_sb_lay, 1);
 }
@@ -2716,6 +2886,7 @@ char g_aguide_text[48];
 /* Diagnostic: the last 32 game texts set through the set-text-by-name call (pane name + first bytes), used to find
  * the names a layout writes (e.g. the map's). Read by tools/live_check.py. */
 u32 g_stxt_n = 0x10000000u;
+u32 g_num_fix_n;   /* times the game wrote one of our buttons' count panes and we put our value back */
 struct { char nm[24]; char s[24]; u32 len; } g_stxt[32];
 static void stxt_log(const char *nm, const char *s, u32 len) {
     u32 e = (g_stxt_n - 0x10000000u) % 32, j;
@@ -2762,8 +2933,17 @@ static void a_label_update(void) {
     g_sb_force[SB_A][31] = 0;
 }
 static void slots_labels(u64 frame) {
-    if (!BTNMAP) return;
     static const float LABEL[3] = {0.92f, 0.92f, 0.92f};
+    static u32 shown;
+    if (!BTNMAP) {   /* switched off by the in-game menu: the two label texts keep their last place until put away */
+        if (shown && hud_ingame()) {
+            put_text(frame, 4, "", 0.0f, 0.0f, 0, LABEL);
+            put_text(frame, 5, "", 0.0f, 0.0f, 0, LABEL);
+            shown = 0;
+        }
+        return;
+    }
+    shown = 1;
     if (!hud_ingame()) return;
     a_label_update();
     float xx, xy, ax, ay;
@@ -2823,6 +3003,7 @@ static void dc_glyphs(void) {
     }
 }
 static void dc_update(void) {
+    if (!BMREMAP) return;   /* no button mapping: the game's own prompt keys */
     u64 fr = g_aguide_frame;
     if (!vptr(fr) || !vptr(ptr(fr, 0x80))) return;
     if (fr != g_dc_frame) {   /* a new layout: find its panes again */
@@ -2860,13 +3041,321 @@ static const char *dc_key_override(const char *nm) {
         if (str_eq(nm, DC_KEY[b])) return g_dc_glyph[b][0] && (u8)g_dc_glyph[b][2] != (u8)(0x80 + b) ? g_dc_glyph[b] : 0;
     return 0;
 }
+/* ---- the interaction guide bar under Link ("Guardar B", "Lanzar A" ... while an item is held or lifted) ----
+ * Always hidden while the button-mapping HUD is on (not an option): our own cluster already names the buttons and
+ * the game's keys in this bar would not match the remap. The bar is ONE container layout (panes RootPane, N_All_00,
+ * W_Bg_00 = the dark plate, A_Align_00, Pa_GuideReverse_00, Pa_Guide_00..04) whose child layouts are the entries
+ * (RootPane, N_InOut_00, T_Guide_00, T_Icon_00..). The children hang on the container's child list (head at
+ * container + 0x128; a child's +0 / +8 are its previous / next sibling, the first child's +0 is the head itself).
+ * The pause menu's footer legend has entries with the same pane names but another container, so the container is
+ * the thing that is recognised (W_Bg_00 + Pa_GuideReverse_00) and nothing else is touched.
+ * The text hook only finds the container: from the layout of a T_Icon / T_Guide / T_Btn write, walk to the first
+ * sibling, then head - 0x128. Every frame the container's panes and all its children's panes are hidden (scale 0,
+ * tint alpha 0, moved out of the frame): the plate and the groups included, not just text. */
+#define GI_N 4
+static u64 g_gi_lay[GI_N];   /* containers */
+static u32 g_gi_next;
+u32 g_gi_off;      /* diagnostic switch (probes only): 1 stops the hide */
+u32 g_gi_hidden;   /* diagnostic: panes hidden last frame (0 with the bar on screen = container not found) */
+static int gi_layout(u64 lay) {   /* a live layout object: name table, pane records, a sane pane count */
+    if (!vptr(lay)) return 0;
+    const u8 *r = (const u8 *)ptr(lay, 0xF8);
+    if (!r || !vptr((u64)r) || !vptr(ptr(lay, 0x100))) return 0;
+    u32 n = w(r, 0x38);
+    return n > 0 && n <= 64 && vptr(q(r, 0x20));
+}
+static int gi_container(u64 lay) {   /* the in-game guide bar, not a menu footer */
+    if (!gi_layout(lay)) return 0;
+    const u8 *r = (const u8 *)ptr(lay, 0xF8);
+    return name_index(r, 0x20, "W_Bg_00") >= 0 && name_index(r, 0x20, "Pa_GuideReverse_00") >= 0;
+}
+/* Moved down out of the screen, nothing else: zeroing the scale / alpha of these panes froze the game as soon as an
+ * item other than the stick was used (the bar is rebuilt then), while the stock game never does. */
+static void gi_hide_rec(u64 r) {
+    *(float *)(r + 0x70) = -4000.0f;
+    *(u32 *)r |= 0x6F;
+}
+static u32 gi_hide_panes(u64 lay) {
+    u32 n = 0;
+    if (!gi_layout(lay)) return 0;
+    u32 cnt = w((const u8 *)ptr(lay, 0xF8), 0x38);
+    u64 arr = ptr(lay, 0x100);
+    for (u32 i = 1; i < cnt; i++) { gi_hide_rec(arr + (u64)i * 0xB0); n++; }   /* all but RootPane */
+    return n;
+}
+static u32 gi_hide_bar(u64 cont) {
+    return gi_hide_panes(cont);   /* the children (entries) hang on its Pa_Guide_* parts and move with them */
+}
+/* the container behind one of its entries' layouts (0: not an in-game guide entry) */
+static u64 gi_find_container(u64 lay) {
+    u64 a = lay;
+    if (!gi_layout(a)) return 0;
+    for (u32 i = 0; i < 12; i++) {   /* previous siblings, until the list head */
+        u64 prev = ptr(a, 0);
+        if (!gi_layout(prev)) { u64 cont = prev - 0x128; return gi_container(cont) ? cont : 0; }
+        a = prev;
+    }
+    return 0;
+}
+static void gi_note(u64 lay) {
+    u64 cont = gi_find_container(lay);
+    if (!cont) return;
+    for (u32 i = 0; i < GI_N; i++) if (g_gi_lay[i] == cont) return;
+    g_gi_lay[g_gi_next++ % GI_N] = cont;
+}
+static void gi_update(void) {
+    u32 n = 0;
+    if (g_gi_off) { g_gi_hidden = 0; return; }
+    for (u32 i = 0; i < GI_N; i++) {
+        if (!g_gi_lay[i]) continue;
+        if (!gi_container(g_gi_lay[i])) { g_gi_lay[i] = 0; continue; }   /* rebuilt or freed */
+        n += gi_hide_bar(g_gi_lay[i]);
+    }
+    g_gi_hidden = n;
+}
 static void slots_reset(void) {
     g_ps_frame = 0; for (u32 k = 0; k < PART_N; k++) g_sb[k].part = 0; g_stock_box_rec = 0; g_stock_dots_rec = 0; }
 
+/* ---- enemy / boss health bars (core/enemybar.c keeps the per-frame enemy table) ---------------
+ * Every live hostile actor the physics update hands us is projected with the same camera view matrix the
+ * stamina ring's world anchor uses (CAMMGR slot -> camera -> view at +0x78, validated against main's vtable)
+ * and gets a small track + fill bar over its head. The bars ride in the stamina ring's pane group, whose
+ * origin is the screen centre, so the projection's layout units (3596 x 2022 for 16:9) are used as they come.
+ *
+ * A dungeon boss gets no head bar: it gets the wide on-screen bar at the bottom with its name above it.
+ * Twinrova's witches (Kotake / Koume) are ordinary enemies with head bars; the merged actor carries the
+ * global bar. Live tuning (read every frame):
+ *   g_eb_tune[0] head height scale, [1] bar scale, [2] boss bar y, [3] name scale. */
+float g_eb_tune[4] = {1.0f, 1.0f, -900.0f, 0.9f};   /* [2]: near the bottom edge, out of the fight */
+u32 g_eb_dbg[8];   /* 0 bars drawn, 1 rows this frame, 2 boss index, 3 boss ratio %, 4 camera reads, 5 projects */
+#define EB_W 150.0f            /* bar width at EB_REF_DIST (layout units) */
+#define EB_H 13.0f
+#define EB_REF_DIST 4.0f
+#define EB_RANGE 30.0f         /* enemies further away than this get no bar */
+#define EB_MARGIN 0.25f        /* metres above the model's own height, so the bar clears the head */
+#define EB_BOSS_HOLD 90u       /* frames the boss bar survives without a fresh row (1.5 s at 60 fps) */
+#define EB_TAN_HALF_FOV 0.4663f
+#define EB_ASPECT 1.7778f
+#define BOSS_W 1500.0f
+#define BOSS_H 24.0f
+static u64 g_eb_trec;      /* the boss-name text pane record */
+static u64 g_eb_slot[EB_SLOTS];   /* actor drawn in each bar slot (sticky assignment, so a bar cannot hop) */
+static u32 g_eb_last_on;          /* last frame the bars were allowed to draw (grace window) */
+static u32 g_eb_boss_row = 0xFFFFFFFFu;   /* row the boss bar used last frame (it holds through update gaps) */
+/* diagnostic ring, one entry per frame: the tick, bars drawn, rows in the table and the two first slots'
+ * actors (low bits) - the flicker hunt reads it back over the debug server. */
+u32 g_eb_hist[128];
+u32 g_eb_hist_n = 0x10000000u;
+/* diagnostic switch (probes only): 1 = draw the global boss bar for the nearest enemy, so its geometry and
+ * name can be checked in a scene with no boss (a boss fight itself is the only proof of a boss's Life values) */
+u32 g_eb_test;
+static u32 g_eb_shown;     /* our panes are on screen this frame (so they can be hidden once) */
+static int g_eb_name_i = -2;
+static char g_eb_nmbuf[32];
+
+/* the camera's view matrix (f32[3][4] row-major at view+0x08), or 0 when there is none or it is not the one we
+ * verified. Same read and same vtable guard as anchor_update(); kept apart because that path is a shipped
+ * feature and this one is new. */
+static const volatile float *cam_mtx(void) {
+    u64 base = (u64)MAIN_SCHED_VT - 0x4B05318ull;
+    u64 slot = *(volatile u64 *)(base + 0x4C86BC0ull);
+    if (!slot) return 0;
+    u64 mgr = *(volatile u64 *)slot;
+    if (!mgr) return 0;
+    if (*(volatile u32 *)(mgr + 0x20) == 0) return 0;
+    u64 cams = *(volatile u64 *)(mgr + 0x28);
+    if (!cams) return 0;
+    u64 cam0 = *(volatile u64 *)cams;
+    if (!cam0) return 0;
+    u64 view = *(volatile u64 *)(cam0 + 0x78);
+    if (!view) return 0;
+    if (*(volatile u64 *)view != base + 0x4BF8A88ull) return 0;
+    g_eb_dbg[4]++;
+    return (const volatile float *)(view + 0x08);
+}
+/* world -> layout units; 0 when the point is behind the camera, out of range or past the screen edge */
+static int eb_project(const volatile float *m, float wx, float wy, float wz, float *ox, float *oy, float *dist) {
+    float xc = m[0] * wx + m[1] * wy + m[2] * wz + m[3];
+    float yc = m[4] * wx + m[5] * wy + m[6] * wz + m[7];
+    float zc = m[8] * wx + m[9] * wy + m[10] * wz + m[11];
+    float d = -zc;
+    *dist = d;
+    if (d < 0.4f || d > EB_RANGE) return 0;
+    float nx = xc / (d * EB_TAN_HALF_FOV * EB_ASPECT);
+    float ny = yc / (d * EB_TAN_HALF_FOV);
+    if (nx < -1.2f || nx > 1.2f || ny < -1.2f || ny > 1.2f) return 0;
+    *ox = nx * 1798.0f;
+    *oy = ny * 1011.0f;
+    g_eb_dbg[5]++;
+    return 1;
+}
+static void eb_hide(u64 frame) {
+    for (u32 k = PIC_EB; k < PIC_N; k++) {
+        u64 rec = g_pic_rec[k];
+        if (rec) place(rec, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    if (!g_eb_trec) g_eb_trec = pane_record(frame, g_tnames[TXT_BOSS]);
+    if (g_eb_trec) place(g_eb_trec, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    g_eb_name_i = -2;    /* the next boss writes its name again: the pane may have been rebuilt */
+    g_eb_shown = 0;
+}
+/* the bar is red at every value (the player asked for a red bar over the model); the empty part behind it
+ * is the dark track, so the fill's length is what carries the value */
+static void eb_hp_rgb(float r, float *rgb) { (void)r; rgb[0] = 0.86f; rgb[1] = 0.13f; rgb[2] = 0.11f; }
+static void enemybars_update(u64 frame) {
+    g_eb_dbg[0] = 0;
+    g_eb_dbg[1] = 0;
+    g_eb_dbg[2] = 0xFFFFFFFFu;
+    /* player_active() drops for a few frames in hit stops and while an area loads: with the bars gated on it
+     * alone they blinked. Draw through a short grace window instead (a menu or a load simply outlasts it). */
+    u32 now = g_tick | 1u;
+    u32 act = (u32)player_active();
+    if (act) g_eb_last_on = now;
+    u32 on = g_shbcfg.enemy_bars && (act || (now - g_eb_last_on) <= 12u);
+    /* The global boss bar must NOT depend on the boss being on screen or close: a boss that is off camera, at
+     * the other end of the arena or behind a cutscene has to keep its bar (reported: it blinked out as if the
+     * range to the boss were very short). A fresh row is enough, and the bar holds for EB_BOSS_HOLD frames when
+     * the actor stops updating, so an update gap or a phase change does not blank it. */
+    u32 boss_row = 0xFFFFFFFFu;
+    if (g_shbcfg.boss_bar) {
+        for (u32 i = 0; i < g_eb_n && i < SHB_EB_MAX; i++) {
+            ShbEnemyRow *e = &g_eb[i];
+            if (e->boss < 0 || !e->seen || e->cur <= 0 || e->max <= 0) continue;
+            if (boss_row == 0xFFFFFFFFu || e->max > g_eb[boss_row].max) boss_row = i;
+        }
+        if (boss_row == 0xFFFFFFFFu) boss_row = g_eb_boss_row;      /* keep it through an update gap */
+        if (boss_row != 0xFFFFFFFFu && (!g_eb[boss_row].seen || (now - g_eb[boss_row].seen) > EB_BOSS_HOLD))
+            boss_row = 0xFFFFFFFFu;                                 /* gone for good: hide it */
+        g_eb_boss_row = boss_row;
+    }
+    u32 on_boss = boss_row != 0xFFFFFFFFu;
+    const volatile float *m = (on || on_boss) ? cam_mtx() : 0;
+    if (!m) {
+        g_eb_dbg[7]++;                    /* frames without a camera */
+        if (g_eb_shown) eb_hide(frame);
+        return;
+    }
+    g_eb_dbg[6]++;                        /* frames drawn */
+    float sx[SHB_EB_MAX], sy[SHB_EB_MAX], sc[SHB_EB_MAX], di[SHB_EB_MAX];
+    u32 ri[SHB_EB_MAX], ok = 0, i;
+    for (i = 0; on && i < g_eb_n && i < SHB_EB_MAX; i++) {
+        ShbEnemyRow *e = &g_eb[i];
+        float px, py, d;
+        /* the engine skips actors in the per-frame physics update, so a row can be a few frames old: that is
+         * what keeps the bar steady (a table rebuilt every frame made it blink while the enemy moved) */
+        if (!e->seen || (now - e->seen) > SHB_EB_GRACE) continue;
+        g_eb_dbg[1]++;
+        if (e->cur <= 0 || e->max <= 0) continue;
+        if (shb_bar_skip(e->name)) continue;      /* a boss's sub-actor: the fight carries one bar */
+        if (!eb_project(m, e->x, e->y + e->h * g_eb_tune[0] + EB_MARGIN, e->z, &px, &py, &d)) continue;
+        if (e->boss >= 0) continue;               /* a boss: the global bar instead of a head bar */
+        float s = EB_REF_DIST / d;
+        if (s < 0.35f) s = 0.35f;
+        if (s > 1.25f) s = 1.25f;
+        sx[ok] = px; sy[ok] = py; sc[ok] = s; di[ok] = d; ri[ok] = i;
+        ok++;
+    }
+    /* Slots are sticky by actor: the rows arrive in the actor table's order, which changes frame to frame, and
+     * a bar that hops between two enemies reads as flicker. An enemy keeps its slot while it is on screen; the
+     * free slots take the nearest remaining candidates. */
+    u32 take[EB_SLOTS];
+    for (u32 s = 0; s < EB_SLOTS; s++) take[s] = 0xFFFFFFFFu;
+    for (u32 k = 0; k < ok; k++)
+        for (u32 s = 0; s < EB_SLOTS; s++)
+            if (g_eb_slot[s] && g_eb_slot[s] == g_eb[ri[k]].actor) { take[s] = k; di[k] = -1.0f; break; }
+    for (u32 s = 0; s < EB_SLOTS; s++) {
+        if (take[s] != 0xFFFFFFFFu) continue;
+        u32 pick = 0xFFFFFFFFu;
+        for (u32 k = 0; k < ok; k++) if (di[k] >= 0.0f && (pick == 0xFFFFFFFFu || di[k] < di[pick])) pick = k;
+        if (pick == 0xFFFFFFFFu) break;
+        take[s] = pick;
+        di[pick] = -1.0f;
+    }
+    if (g_eb_test && boss_row == 0xFFFFFFFFu && ok) boss_row = ri[0];   /* probe: nearest as a boss */
+    u32 drawn = 0;
+    for (u32 s = 0; s < EB_SLOTS; s++) {
+        u64 tr = g_pic_rec[PIC_EB + s * 2], fl = g_pic_rec[PIC_EB + s * 2 + 1];
+        u32 k = take[s];
+        if (k == 0xFFFFFFFFu) {                   /* no enemy for this slot: keep it hidden */
+            g_eb_slot[s] = 0;
+            if (tr) place(tr, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+            if (fl) place(fl, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+            continue;
+        }
+        ShbEnemyRow *e = &g_eb[ri[k]];
+        float ratio = (float)e->cur / (float)e->max;
+        if (ratio > 1.0f) ratio = 1.0f;
+        if (ratio < 0.0f) ratio = 0.0f;
+        if (!tr || !fl) continue;
+        g_eb_slot[s] = e->actor;
+        float w = EB_W * sc[k] * g_eb_tune[1], h = EB_H * sc[k] * g_eb_tune[1];
+        float x0 = sx[k] - w * 0.5f, y = sy[k], fw = w * ratio;
+        float rgb[3];
+        place(tr, x0 + w * 0.5f, y, w / 100.0f, h / 100.0f, 0.0f);
+        tint_rec(tr, 0.03f, 0.03f, 0.03f, 0.62f);
+        eb_hp_rgb(ratio, rgb);
+        place(fl, x0 + fw * 0.5f, y, fw / 100.0f, h / 100.0f, 0.0f);
+        tint_rec(fl, rgb[0], rgb[1], rgb[2], 1.0f);
+        drawn++;
+    }
+    g_eb_dbg[0] = drawn;
+    /* ---- the global boss bar ---- */
+    u64 btr = g_pic_rec[PIC_BOSS_TRACK], bfl = g_pic_rec[PIC_BOSS_FILL];
+    if (!g_eb_trec) g_eb_trec = pane_record(frame, g_tnames[TXT_BOSS]);
+    if (boss_row != 0xFFFFFFFFu && btr && bfl) {
+        ShbEnemyRow *b = &g_eb[boss_row];
+        float ratio = (float)b->cur / (float)b->max;
+        if (ratio > 1.0f) ratio = 1.0f;
+        if (ratio < 0.0f) ratio = 0.0f;
+        float y = g_eb_tune[2], fw = BOSS_W * ratio;
+        place(btr, 0.0f, y, BOSS_W / 100.0f, BOSS_H / 100.0f, 0.0f);
+        tint_rec(btr, 0.03f, 0.02f, 0.02f, 0.70f);
+        place(bfl, -BOSS_W * 0.5f + fw * 0.5f, y, fw / 100.0f, BOSS_H / 100.0f, 0.0f);
+        tint_rec(bfl, 0.62f, 0.08f, 0.08f, 1.0f);
+        g_eb_dbg[2] = (u32)b->boss;
+        g_eb_dbg[3] = (u32)(int)(ratio * 100.0f);
+        if (g_eb_trec) {
+            int bi = b->boss;
+            if (bi < 0 && g_eb_test) bi = 0;                   /* probe: name of the first boss */
+            if (bi != g_eb_name_i) {                       /* one writer: only when the boss changes */
+                const char *nm = shb_boss_name(bi, g_shbcfg.lang);
+                u32 n = 0;
+                for (; nm[n] && n < 31; n++) g_eb_nmbuf[n] = nm[n];
+                g_eb_nmbuf[n] = 0;
+                g_text_ref.s = g_eb_nmbuf; g_text_ref.len = n; g_text_ref.z = 0; g_text_ref.m1 = -1;
+                set_text((void *)g_eb_trec, &g_text_ref, 0);
+                g_eb_name_i = bi;
+            }
+            float ts = g_eb_tune[3];
+            place(g_eb_trec, 0.0f, y + 48.0f, ts, ts, 0.0f);
+        }
+    } else {
+        if (btr) place(btr, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        if (bfl) place(bfl, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        if (g_eb_trec) place(g_eb_trec, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        g_eb_name_i = -2;
+    }
+    {
+        u32 *h = &g_eb_hist[(g_eb_hist_n & 31u) * 4u];
+        g_eb_hist_n++;
+        h[0] = g_tick; h[1] = drawn; h[2] = g_eb_n;
+        h[3] = (u32)(g_eb_slot[0] & 0xFFFFFFu) | ((u32)(g_eb_slot[1] & 0xFFu) << 24);
+    }
+    g_eb_shown = 1;
+}
+/* the layout was rebuilt: drop the record we cached */
+static void ebar_reset(void) {
+    g_eb_trec = 0; g_eb_name_i = -2; g_eb_shown = 0;
+    for (u32 s = 0; s < EB_SLOTS; s++) g_eb_slot[s] = 0;
+}
+
 u32 hud_frame_count(void) { return g_tick; }
 static void hud_frame(void) {
+    shb_clock_tick();                                /* real frame duration: the features count frames, not time */
     g_hud_dbg[1] = MARK | ++g_tick;
-    refresh_button_swap();
+    /* The jump-swap option is read from GameData, and looking it up walks the manager's hash table:
+     * once every 4 frames is the same answer 4 times out of 4, and a quarter of the work. */
+    if ((g_tick & 3u) == 0) refresh_button_swap();
     if (g_shbcfg.hud_collectibles) kset_refresh();   /* every frame, loads too: progress.sav is in the save buffer only briefly */
     if (!g_mp || (int)(g_tick - g_ready_at) < 0) return;
     if (!vptr(g_frame_node)) g_frame_node = 0;
@@ -2889,9 +3378,11 @@ static void hud_frame(void) {
     }
     ring_update();
     bar_update(g_frame_node);
+    enemybars_update(g_frame_node);
     slots_update(g_frame_node);
     slots_labels(g_frame_node);
     dc_update();
+    if (BMREMAP) gi_update();
     hud_group_scale(g_frame_node);
 }
 /* -------- observation of the stock item box (to learn icon frames) -------- */
@@ -2943,6 +3434,14 @@ __attribute__((weak)) void songbook_on_select(void *ctx, u32 sel) { (void)ctx; (
 __attribute__((weak)) void songbook_on_frame(void);                      /* features/songbook */
 __attribute__((weak)) void manual_shield_on_frame(void *scheduler);      /* features/manual_shield */
 __attribute__((weak)) void songbook_on_ui(void *ctx);                    /* features/songbook */
+__attribute__((weak)) void ingame_menu_on_nvn_load(void *regs);           /* features/ingame_menu */
+__attribute__((weak)) void ingame_menu_on_open(const char *path, int mode); /* features/ingame_menu */
+__attribute__((weak)) void button_mapping_unassign(int slot);              /* features/button_mapping */
+/* The in-game menu drops the item of an item slot (0 B, 1 L, 2 R). A weak reference made from the feature itself is
+ * compiled through the GOT, which this module does not have: it reads 0 and the call is skipped. */
+void hud_unassign_item(int slot) { if (button_mapping_unassign) button_mapping_unassign(slot); }
+__attribute__((weak)) void button_mapping_items_off(void);
+void hud_items_off(void) { if (button_mapping_items_off) button_mapping_items_off(); }
 /* The game's control guide (UICtrlGuideScreen) writes the A action ("Hablar", "Abrir", "Rodar"...) into its text
  * pane T_GuideA_00 through the set-text-by-name call (frame in x22, pane name in x21). */
 static void hud_on_settext(u64 pane, const u64 *ref, u64 lr, const u64 *regs) {
@@ -2951,6 +3450,20 @@ static void hud_on_settext(u64 pane, const u64 *ref, u64 lr, const u64 *regs) {
     const char *s = (const char *)ref[0];
     u32 len = (u32)ref[1];
     if (!s || !vptr((u64)s)) return;
+    /* The game updates item-count panes by name, and our cloned buttons repeat those names, so its value can land
+     * in one of ours: the button showed another item's count (and, when we rewrote ours every frame, the two
+     * values alternated and the number blinked). Put our value back in this same call, after the game's write. */
+    for (u32 k = 0; k < (u32)PART_TOT; k++) {
+        if (g_sb[k].num_rec != pane || g_sb[k].num_val < 0) continue;
+        u32 n = put_int(g_sb[k].num_txt, g_sb[k].num_val), same = n == len;
+        for (u32 i = 0; same && i < n; i++) if (s[i] != g_sb[k].num_txt[i]) same = 0;
+        if (!same) {
+            g_text_ref.s = g_sb[k].num_txt; g_text_ref.len = n; g_text_ref.z = 0; g_text_ref.m1 = -1;
+            g_num_fix_n++;
+            set_text((void *)pane, &g_text_ref, 0);
+        }
+        return;
+    }
     /* Minus map: append the area heart-piece count to the native Skulltula counter's total text. */
     const char *nm = (const char *)regs[0xF0 / 8];
     if (nm && vptr((u64)nm)) stxt_log(nm, s, len);
@@ -2986,6 +3499,12 @@ static void hud_on_settext(u64 pane, const u64 *ref, u64 lr, const u64 *regs) {
         u32 i;
         for (i = 0; i < len && i < 47 && s[i]; i++) g_aguide_text[i] = s[i];
         g_aguide_text[i] = 0;
+    }
+    if (BMREMAP && nm && vptr((u64)nm) && nm[0] == 'T' && nm[1] == '_' &&
+        ((nm[2] == 'I' && nm[3] == 'c' && nm[6] == '_') || (nm[2] == 'G' && nm[3] == 'u' && nm[7] == '_') ||
+         (nm[2] == 'B' && nm[3] == 't' && nm[5] == '_'))) {   /* T_Icon_NN / T_Guide_NN / T_Btn_NN: the guide bar */
+        u64 fr = regs[0xF8 / 8];
+        if (vptr(fr) && !g_gi_off) gi_note(ptr(fr, 0x80));
     }
     if (nm && vptr((u64)nm) && nm[0] == 'T' && nm[2] == 'K') {   /* T_Key?_00: the prompt's key glyph */
         const char *g = dc_key_override(nm);
@@ -3045,6 +3564,7 @@ u32 g_menu_sel_n;
 extern void button_mapping_on_open(const char *path, int mode) __attribute__((weak));
 void hud_on_code(u32 id, void *a0, void *a1, void *a2, void *regs) {
     (void)a1; (void)a2;
+    if (id == 24) { if (ingame_menu_on_nvn_load) ingame_menu_on_nvn_load(regs); return; }   /* NVN table loader */
     if (id >= 22) return;   /* diagnostic sites (hook_code_frame4/speed4): only counted in g_code_entry */
     if (id == 5) { player_track((u64)a0); return; }
     if (id >= 6 && id <= 9) { player_guard_event(id); return; }
@@ -3059,6 +3579,7 @@ void hud_on_code(u32 id, void *a0, void *a1, void *a2, void *regs) {
     if (id == 12) { hud_slots_init((u64)a0, (u64)a1); g_ready_at = g_tick + 2; return; }  /* PlayerStatus HUD init: build icon controllers */
     if (id == 18) {   /* nn::fs::OpenFile(handle, path, mode) */
         const char *path = (const char *)a1;
+        if (ingame_menu_on_open && path) ingame_menu_on_open(path, (int)(u64)a2);
         if (button_mapping_on_open && path) button_mapping_on_open(path, (int)(u64)a2);
         return;
     }

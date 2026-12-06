@@ -100,8 +100,7 @@ ATTACK_INTERVAL_NAMES = frozenset((
 ))
 ATTACK_TABLE_FIELDS = ("/LongIntervalMax", "/LongIntervalMin", "/MediumIntervalMax",
                        "/MediumIntervalMin", "/ShortIntervalMax", "/ShortIntervalMin")
-# Aggression (the app's "alert radius" and "aggression" options; the same fields the community mod
-# AggressiveEnemies_Max sets by hand in every pack):
+# Aggression (the app's "alert radius" and "aggression" options):
 #   d  how far an enemy that spots Link alerts the others (EnemyCommonParam)
 #   k  how far it keeps chasing before it gives up (EnemyCommonParam)
 #   g  the shared pause during which only one enemy attacks Link at a time (GameBalanceClientParam)
@@ -397,7 +396,15 @@ def duplicate_banc(path, rng, size_changes):
         dict_data=zstandard.ZstdCompressionDict(DICTS["bcett.byml.zsdic"])).compress(out)
 
 
+# Every crow flock (Enemy_Guay_*, Enemy_Guey_*) keeps the game's numbers: 30 crows at once instead of 15 crashed Longshot
+# (null entry in the actor-handle pool; leaving Lon Lon Ranch, and random crashes in Hyrule Field). A cap of 20 crashed as
+# well, and restoring just those files (without touching the rest of the mod) made the crashes stop.
+AUTOPLACE_SKIP = ("Enemy_Guay_", "Enemy_Guey_")
+
+
 def edit_autoplace(path, size_changes):
+    if path.name.startswith(AUTOPLACE_SKIP):
+        return None
     raw = path.read_bytes()
     try:
         b, tree = byml_bytes_tree(raw)

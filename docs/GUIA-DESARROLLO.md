@@ -23,7 +23,7 @@ The mod is two pieces loaded next to the game by the emulator:
 | `exefs/<BuildID>.ips` | IPS32 patch over `main`: each hook site jumps into our module | `tools/build_core.py` |
 | `romfs/...` (optional) | Modified game data (for example "no heart drops") | `tools/make_romfs_opts.py` |
 
-The **app** (`release/SuperHeroBoostConfig` on Windows/macOS/Linux) compiles nothing: it carries the prebuilt module,
+The **app** (`release/SHB-OcarinaTweaks` on Windows/macOS/Linux) compiles nothing: it carries the prebuilt module,
 writes the user's options into a configuration block inside `subsdk9` and copies everything into the mod folder
 (`zz-Super-Hero-Boost`).
 
@@ -156,7 +156,7 @@ reads them every frame (`g_shbcfg`). **Fields are only appended at the end** (us
 
 **Adding a new option:** field in `config.h` (taking bytes from `reserved`), default value in `config.c`, write in
 `installer.patch_config` (`f = magic + 16`), field in `installer.Settings`, flag in `main.cli`, control in `main.py`
-(variable, saved in `cfg`, `Settings(...)`) and texts in `app/i18n.py` for the 6 languages (`en es pt fr de it`).
+(variable, saved in `cfg`, `Settings(...)`) and texts in `app-legacy/i18n.py` for the 6 languages (`en es pt fr de it`).
 
 ## 4. Features
 
@@ -217,8 +217,7 @@ the speed argument.
 - Three extra mid-function sites in `tools/hook_sites.py` (`EXTRA_SITES`, only patched when the feature is built):
   the AS Bool setter (`main+0x37BA100`) and the two target-guard flag stores (`main+0x972E18`, `main+0x97320C`). Their
   wrappers are in `manual_shield.S`; the resume addresses are linker symbols in `core/link.ld`.
-- The base guard/target behaviour comes from REXCRAFT88's Manual Shield 0.1.7 for the same build; Super Hero Boost
-  makes ZL follow the game's Hold/Toggle option and gates the L guard with the target camera.
+- ZL follows the game's Hold/Toggle option and the L guard is gated with the target camera.
 
 ### 4.5.1 Controls (`features/controls/`)
 - Optional input remaps; it runs **before** `manual_shield` and `stamina` (the feature list order is
@@ -228,7 +227,11 @@ the speed argument.
   Menus and loading screens keep the native buttons.
 - `sprint_l3`: the stamina feature reads L3 (`0x10`) and injects A while it is held, so the game plays its own
   sprint (animation included). When the A press arrives while the stick is already pushed, the stick is centred for
-  two frames, which is the "hold A, then move" case: Link sprints without rolling. It charges the sprint cost and
+  two frames, which is the "hold A, then move" case: Link sprints without rolling. The toggle also ends by itself:
+  `L3_IDLE_FRAMES` (12) rendered frames with the stick at rest, but only after Link has moved since the toggle (a
+  toggle pressed standing still waits for the first step). No A is injected while Link carries or lifts
+  something (`g_ms_carrying`, from the manual shield frame hook): the injected A threw the jar, and again on every
+  pickup while the toggle stayed on. The sprint speed boost (`g_sprint_a`) still applies, so he runs with the object. It charges the sprint cost and
   uses the same speed multiplier; gameplay only.
 - Config bytes 71 and 72 (see the runtime table above); `installer.patch_config` writes them at `f+55`/`f+56` when
   the module config size is at least 73.
@@ -299,16 +302,16 @@ python tools/build_app.py        # native app binary (PyInstaller). Close the ap
 ```
 
 `build_app.py` works on Windows, macOS and Linux, but PyInstaller does not cross-compile: run it on each target OS.
-The app uses Tkinter and portable paths (`app/paths.py`); it needs no administrator permissions.
+The app uses Tkinter and portable paths (`app-legacy/paths.py`); it needs no administrator permissions.
 
-The app (`app/main.py` UI, `app/presets.py` profiles, `app/installer.py` logic, `app/i18n.py` texts):
+The app (`app-legacy/main.py` UI, `app-legacy/presets.py` profiles, `app-legacy/installer.py` logic, `app-legacy/i18n.py` texts):
 1. finds the emulator's mods folder (honours `load_directory`);
 2. copies the standalone variant and the textures of the chosen button style, and patches the configuration block;
 3. warns about other exefs mods that may conflict.
 
 It also has a command-line mode (the same install code):
 ```
-python app/main.py --cli --emu "EMULATOR_PATH" --profile hero-stamina --preset 0 --rupees --clock --sprint-speed 125
+python app-legacy/main.py --cli --emu "EMULATOR_PATH" --profile hero-stamina --preset 0 --rupees --clock --sprint-speed 125
 ```
 
 ## 7. Testing in the emulator

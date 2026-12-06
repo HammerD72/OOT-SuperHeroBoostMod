@@ -24,10 +24,10 @@ project.
 ## Button remap (0.9.0)
 
 The player chooses what each of the ten buttons X, Y, A, B, L, R, ZL, ZR, L3 and R3 does (app: Controls > Controller
-buttons, with presets: classic, action at the bottom, manual shield, souls). Roles: jump, sword, action, target,
+buttons, with presets: classic, action at the bottom, manual shield, souls, triggers: items on the triggers and the item selector on B). Roles: jump, sword, action, target,
 center camera, sprint, shield, item selector, item 1 / 2 / 3, the main item (the game's own item box) or nothing.
 Each role is on one button at most, so at most **four** buttons hold an item. Limits: items never on L3 / R3 (they
-have no HUD art), the item selector only on L or R, target only on ZL, ZR, L3 or R3, action only on A, B, X or Y
+have no HUD art), the item selector on any button but the sticks (it is the virtual L whichever button holds it), target only on ZL, ZR, L3 or R3, action only on A, B, X or Y
 (the game's context prompt next to Link, `DoCommand_00`, draws a face button; the mod shows the one that holds
 action there). Menus, dialogues and shops (Link in an `Evt*` state) keep the real buttons.
 
@@ -46,6 +46,99 @@ gone: the table places everything (the installer writes 0).
 | HUD | each part is a role (`PART_ROLE` in `core/hud.c`); `sb_xy()` places it on the physical button holding that role (ZL gets a spot mirroring ZR) and its texture is that button's letter. A role on no button (or on a stick) hides its part. Target, camera, sprint, shield and the selector have no HUD part |
 | Pause menu | items 1..3 are assigned with their own button when the Items tab allows it (X / Y / L / R); a slot on A / B / ZL / ZR uses a free one of those instead (`remap_menu_buttons()`); A still puts the item in the game's box. The legend is built from the same table with the game's button glyphs |
 
+## D-pad right (long press)
+
+The eleventh button, `PB_DR`, is the D-pad's right arrow. In the game it calls **Navi**, and that stays: a short press
+still reaches the game. Only the **long press** is a role, in `ShbConfig.bm_role_dr` (appended after the HUD scales,
+struct 92; the struct is 0x60 bytes now, an older app leaves the byte 0 = no role).
+
+- The roles it takes are the ones that need no HUD button: jump, sword, camera, sprint, shield, **item selector** and
+  **armory** (`_DR_ROLES` in `app-legacy/installer.py`). No item slots, target or action, like L3 / R3.
+- `button_remap_on_input` holds the press back: released before `REMAP_DR_HOLD` (20) HUD frames it is replayed to
+  the game as a three-read pulse (Navi answers a little late, after the release); held longer the arrow is cleared for
+  good and the role's virtual button is set for as long as it is held. State is reset whenever the remap is off
+  (menus, dialogues, `Evt*`). With no role it passes through untouched.
+- Diagnostics: `g_remap_dr[0]` counts replayed short presses, `[1]` long presses that fired the role.
+- The short press is **not configurable**: it is the game's Navi call and always waits to be told apart from the hold
+  (`bm_hold_wait` bit 0 is forced by both apps, there is no "skip the tap action" checkbox on that row), and a hold
+  never also calls Navi. The app lists the arrow as the last row of Controls, with a note under it saying so. It is
+  not part of the presets: choosing one keeps the arrow's role, and the preset buttons ignore it when they decide
+  which preset is active.
+
+## Roles that may repeat (jump, sword, selector, armory, Back)
+
+One role is on one button at most, except these: `DUP_ROLES` in `app-legacy/installer.py` lets jump, sword, the item
+selector, the armory and Back sit on two (or more) buttons at once, so a shortcut can be added without taking the
+role away from its usual button. `normalize_roles()` keeps the repeats; the editor does not move the role away
+from the other button when one of them is picked.
+
+- Input needs nothing new: `remap_apply()` maps every physical button by its own role, so both fire.
+- The HUD parts are **one per role**, so a duplicated role is drawn once, on the first button that holds it
+(the second button acts, but has no part of its own). Extra parts for the duplicates were built and reverted:
+they broke the parts' pane grouping (icons, letters and quantities ended up on the wrong buttons), so the
+duplicate side waits for a design that does not add panes.
+
+## Item slots and the table
+
+The save keeps one item per slot (B, L, R and the game's own box on ZR). The mod **never clears those slots**:
+`hud_slot_item()` publishes each slot to the HUD part of its role (part 11 = item 1, 7 = item 2, 8 = item 3), and
+those parts are drawn on whichever button holds that role, so the item follows the button the player assigned.
+An item whose role has no button is simply not drawn (the slot keeps its item). A save written for an older table
+therefore loads as it was: reassigning a role does not drop the item, and the mod does not rewrite the save's
+slots. Two item roles on the same button are prevented by the app (`normalize_roles()`), not at run time.
+The hold of an item button stays blocked (`hold_blocked()`, `HOLD_BLOCK_ROLES`).
+
+## Held buttons (A, B, X, Y, L, R) and the Back role
+
+**Hold roles.** A, B, X, Y, L and R can also have a role for their long press: `ShbConfig.bm_hold[4]` (A, B, X, Y,
+struct 93..96, appended after `bm_role_dr`) and `ShbConfig.bm_hold_lr[2]` (L, R, struct 98 / 99, appended after
+`hud_custom_items`; the struct is 0x68 bytes now, an older app leaves them 0 = none). `button_remap_on_input` reads
+them with the arrow's code (`HOLD_PB` = DR, A, B, X, Y, L, R, `remap_hold_role()`).
+
+- **Two ways to tell a short press from a long one**, per button (`ShbConfig.bm_hold_wait`, one bit per button: 0 DR,
+  1 A, 2 B, 3 X, 4 Y, 5 L, 6 R; `remap_hold_wait()`; the app's checkbox, "Skip the tap action when held"):
+  - **No wait** (bit 0): the short role goes through **at once**, with no delay. Held for `REMAP_DR_HOLD` (20 HUD
+    frames) the hold role's virtual button is set as well and the physical bit is cleared, so the short role lets go
+    (no sword charge or A-held sprint can run past that point); the hold role stays down while the button does. The
+    short action has already happened when the hold fires: pick a hold role that does not mind it.
+  - **Wait** (bit 1): the short press is held back until it is known which press it is: released before 20 frames it is
+    replayed to the game as a three-read pulse (the short role answers a little late), held longer only the hold role
+    is pressed and the short one never is. A small delay on every tap of that button; the app's help says so.
+  - D-pad right always waits: its short press is Navi's call, which would otherwise fire on every hold, and that
+    press is not the player's to configure (both apps force bit 0 of the byte). The face buttons, L and R do not wait
+    by default, as a first version that waited felt late on the sword and the jump. `DEFAULT_HOLD_WAIT` in the
+    installer.
+- **A button whose own role acts held or at once has no hold**, and those roles are no hold role either
+  (`hold_blocked()` in `core/remap.c`, `HOLD_BLOCK_ROLES` in the installer): shield, target, sprint, selector, armory,
+  items 1 / 2 / 3 and the main item. The module returns `ROLE_NONE` for such a hold whatever the config says;
+  `normalize_roles()` clears it in the table and the editor greys the row with the reason. D-pad right is outside the
+  rule (its short press is no role of ours), so its hold still takes the selector and the armory.
+- Roles a hold takes (`_HOLD_ROLES`): jump, sword, action, camera and **back**. A role is still on one button at most,
+  hold rows included: picking it for a hold moves it from the button that had it. The Triggers preset therefore has its
+  Back on the **held X** (B is its selector, so the held B is gone).
+- The app keeps them in the same role table under `A_hold` ... `R_hold` (`HOLD_KEYS`); presets never touch them
+  (`keep_holds`), nor does the preset detection. `remap_selector_on()` also looks at them (`hold_has`): a selector on
+  the arrow's hold needs no short-press button.
+- Diagnostics: `g_remap_hold[7]` (DR, A, B, X, Y, L, R) counts long presses that fired; `g_remap_dr[0]` short presses
+  that waited and were replayed, `[1]` long presses in all.
+
+**Back role (`ROLE_BACK`, `VBTN_BACK` = HID bit 27).** The game's own B: let go of a ledge, cancel, get off ... With the
+remap the only way to send B was the button holding item 1, so those actions were lost whenever item 1 sat somewhere
+else or B was a selector. The role works on any button and in a hold. button_mapping strips the bit early and, after
+its own item logic (`button_mapping_on_input` wraps `bm_input`), sets the item-1 virtual button (B, X with the Jump/B
+swap) **only where that press is not an item use**: Link busy with something else (the slot logic leaves the buttons
+alone there: hanging, climbing, swimming ...), or the B slot holds no item (`g_back_ok`). With an item on slot B and
+Link free it does nothing, so it never fires the item by accident. Diagnostics: `g_back_dbg[0]` reads with the role
+down, `[1]` reads where it became B.
+
+## Item selector (role)
+
+With the remap the selector has its own virtual button, `VBTN_SELECTOR` (HID bit 26, unused with a full controller), so
+it no longer shares L with item 2: both can be on the table at once, on any buttons (not the sticks). button_mapping
+turns the bit into the game's R (which opens the selector for ZR) and strips it (`remap_selector_on()`). The old
+`bm_l_mode` (L itself is the selector, L holds no item) only applies without the remap (`remap_l_selector()`); the
+installer writes it as 0 with the remap.
+
 ## Armory (role)
 
 A button with the **Armory** role (any button) opens the game's own item drawer while it is held (the game sees R
@@ -53,7 +146,7 @@ held), listing the swords and shields Link owns and can use at his age (child: K
 adult: the other swords, Hylian and Mirror Shield) instead of items: the same window, blur and slowed game. The cells
 form two rows, swords above and shields below; the stick moves in a row or between the rows, and letting the button go
 equips the gear under the cursor, the way the pause menu does (nothing changes when the cursor did not move). The
-cursor reopens on the gear chosen last. A clone of the community mod Hyrule Armory Sync (drawer on L), reimplemented in
+cursor reopens on the gear chosen last. The idea is credited in the README (PixelSage / Hyrule Armory); it is implemented here from scratch in
 features/quick_select/armory_drawer.c with call-replacement hooks (`BL_SITES` in tools/hook_sites.py, wrappers in
 armory.S) on the drawer and list-build code, plus the drawer's per-frame update (`hook_ad_update`). The sort header
 ("By type / Sort") still shows: its panes are not found by name after the drawer is built.

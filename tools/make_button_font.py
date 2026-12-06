@@ -1,10 +1,10 @@
 """Developer step: build the PlayStation button font the game can actually load.
 
-The community Dualsense/XBOX/Steamdeck layout (GameBanana 737074) replaces 18 charstrings of
-`Font2/Scalable/External.Nin_Ounce_NVN2.bfotf.zs`. This build's font loader (Owl, inside the
+A full replacement of the button glyphs in
+`Font2/Scalable/External.Nin_Ounce_NVN2.bfotf.zs` (the community layouts ship one). This build's font loader (Owl, inside the
 system NSS) aborts with a null call when the unpacked OTF is larger than ~14640 bytes:
 the vanilla font is 14556 and 14676 already crashes (measured by bisection with
-`tools/font_variant.py --pad`, see docs/RE-NOTES.md). The layout's font is 15632, so it can
+`tools/font_variant.py --pad`, see docs/RE-NOTES.md). A community layout's font is 15632, so it can
 never be shipped as it comes.
 
 This tool keeps the **vanilla** font, swaps only the eight button glyphs U+E040..U+E047
@@ -12,7 +12,7 @@ This tool keeps the **vanilla** font, swaps only the eight button glyphs U+E040.
 never reads) and checks the result against the budget. Output: 14232 bytes, which boots.
 
 The font is game data (the vanilla half comes from the user's own dump), so the result is
-written into `app/payload/` and never committed. `app/layouts.py` installs it instead of the
+written into `app/payload/` and never committed. `app-legacy/layouts.py` installs it instead of the
 layout's own font; without it the game keeps its own prompts.
 
     py312 tools/make_button_font.py                 # playstation, from SHB_ROMFS + the cache
@@ -39,7 +39,7 @@ LIMIT = 14640                     # hard limit of this build's loader (14636 boo
 TARGET = 14624                    # leave a little margin
 ROMFS = Path(os.environ.get("SHB_ROMFS", r"F:\Switch2\Longshot\rc\romfs"))
 DICT = Path(os.environ.get("SHB_ZSDIC", ROOT / "build" / "enemy_opts_dicts" / "zs.zsdic"))
-CACHE = Path(os.environ.get("LOCALAPPDATA", "")) / "SuperHeroBoostConfig" / "layouts"
+CACHE = Path(os.environ.get("LOCALAPPDATA", "")) / "SHB-OcarinaTweaks" / "layouts"
 OUT = ROOT / "app" / "payload" / "button_romfs"
 
 
