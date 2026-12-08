@@ -95,6 +95,9 @@ static const char *part_replaces(u32 i);
 static char g_pnames[SEG_N][16] = {"Pa_ShbSeg_000", "Pa_ShbSeg_001", "Pa_ShbSeg_002", "Pa_ShbSeg_003", "Pa_ShbSeg_004", "Pa_ShbSeg_005", "Pa_ShbSeg_006", "Pa_ShbSeg_007", "Pa_ShbSeg_008", "Pa_ShbSeg_009", "Pa_ShbSeg_010", "Pa_ShbSeg_011", "Pa_ShbSeg_012", "Pa_ShbSeg_013", "Pa_ShbSeg_014", "Pa_ShbSeg_015", "Pa_ShbSeg_016", "Pa_ShbSeg_017", "Pa_ShbSeg_018", "Pa_ShbSeg_019", "Pa_ShbSeg_020", "Pa_ShbSeg_021", "Pa_ShbSeg_022", "Pa_ShbSeg_023", "Pa_ShbSeg_024", "Pa_ShbSeg_025", "Pa_ShbSeg_026", "Pa_ShbSeg_027", "Pa_ShbSeg_028", "Pa_ShbSeg_029", "Pa_ShbSeg_030", "Pa_ShbSeg_031", "Pa_ShbSeg_032", "Pa_ShbSeg_033", "Pa_ShbSeg_034", "Pa_ShbSeg_035", "Pa_ShbSeg_036", "Pa_ShbSeg_037", "Pa_ShbSeg_038", "Pa_ShbSeg_039", "Pa_ShbSeg_040", "Pa_ShbSeg_041", "Pa_ShbSeg_042", "Pa_ShbSeg_043", "Pa_ShbSeg_044", "Pa_ShbSeg_045", "Pa_ShbSeg_046", "Pa_ShbSeg_047", "Pa_ShbSeg_048", "Pa_ShbSeg_049", "Pa_ShbSeg_050", "Pa_ShbSeg_051", "Pa_ShbSeg_052", "Pa_ShbSeg_053", "Pa_ShbSeg_054", "Pa_ShbSeg_055", "Pa_ShbSeg_056", "Pa_ShbSeg_057", "Pa_ShbSeg_058", "Pa_ShbSeg_059", "Pa_ShbSeg_060", "Pa_ShbSeg_061", "Pa_ShbSeg_062", "Pa_ShbSeg_063", "Pa_ShbSeg_064", "Pa_ShbSeg_065", "Pa_ShbSeg_066", "Pa_ShbSeg_067", "Pa_ShbSeg_068", "Pa_ShbSeg_069", "Pa_ShbSeg_070", "Pa_ShbSeg_071", "Pa_ShbSeg_072", "Pa_ShbSeg_073", "Pa_ShbSeg_074", "Pa_ShbSeg_075", "Pa_ShbSeg_076", "Pa_ShbSeg_077", "Pa_ShbSeg_078", "Pa_ShbSeg_079", "Pa_ShbSeg_080", "Pa_ShbSeg_081", "Pa_ShbSeg_082", "Pa_ShbSeg_083", "Pa_ShbSeg_084", "Pa_ShbSeg_085", "Pa_ShbSeg_086", "Pa_ShbSeg_087", "Pa_ShbSeg_088", "Pa_ShbSeg_089", "Pa_ShbSeg_090", "Pa_ShbSeg_091", "Pa_ShbSeg_092", "Pa_ShbSeg_093", "Pa_ShbSeg_094", "Pa_ShbSeg_095", "Pa_ShbSeg_096", "Pa_ShbSeg_097", "Pa_ShbSeg_098", "Pa_ShbSeg_099", "Pa_ShbSeg_100", "Pa_ShbSeg_101", "Pa_ShbSeg_102", "Pa_ShbSeg_103", "Pa_ShbSeg_104", "Pa_ShbSeg_105", "Pa_ShbSeg_106", "Pa_ShbSeg_107", "Pa_ShbSeg_108", "Pa_ShbSeg_109", "Pa_ShbSeg_110", "Pa_ShbSeg_111", "Pa_ShbSeg_112", "Pa_ShbSeg_113", "Pa_ShbSeg_114", "Pa_ShbSeg_115", "Pa_ShbSeg_116", "Pa_ShbSeg_117", "Pa_ShbSeg_118", "Pa_ShbSeg_119", "Pa_ShbSeg_120", "Pa_ShbSeg_121", "Pa_ShbSeg_122", "Pa_ShbSeg_123", "Pa_ShbSeg_124", "Pa_ShbSeg_125", "Pa_ShbSeg_126", "Pa_ShbSeg_127"};
 static char g_anames[SEG_N][16] = {"PaShbSeg_000", "PaShbSeg_001", "PaShbSeg_002", "PaShbSeg_003", "PaShbSeg_004", "PaShbSeg_005", "PaShbSeg_006", "PaShbSeg_007", "PaShbSeg_008", "PaShbSeg_009", "PaShbSeg_010", "PaShbSeg_011", "PaShbSeg_012", "PaShbSeg_013", "PaShbSeg_014", "PaShbSeg_015", "PaShbSeg_016", "PaShbSeg_017", "PaShbSeg_018", "PaShbSeg_019", "PaShbSeg_020", "PaShbSeg_021", "PaShbSeg_022", "PaShbSeg_023", "PaShbSeg_024", "PaShbSeg_025", "PaShbSeg_026", "PaShbSeg_027", "PaShbSeg_028", "PaShbSeg_029", "PaShbSeg_030", "PaShbSeg_031", "PaShbSeg_032", "PaShbSeg_033", "PaShbSeg_034", "PaShbSeg_035", "PaShbSeg_036", "PaShbSeg_037", "PaShbSeg_038", "PaShbSeg_039", "PaShbSeg_040", "PaShbSeg_041", "PaShbSeg_042", "PaShbSeg_043", "PaShbSeg_044", "PaShbSeg_045", "PaShbSeg_046", "PaShbSeg_047", "PaShbSeg_048", "PaShbSeg_049", "PaShbSeg_050", "PaShbSeg_051", "PaShbSeg_052", "PaShbSeg_053", "PaShbSeg_054", "PaShbSeg_055", "PaShbSeg_056", "PaShbSeg_057", "PaShbSeg_058", "PaShbSeg_059", "PaShbSeg_060", "PaShbSeg_061", "PaShbSeg_062", "PaShbSeg_063", "PaShbSeg_064", "PaShbSeg_065", "PaShbSeg_066", "PaShbSeg_067", "PaShbSeg_068", "PaShbSeg_069", "PaShbSeg_070", "PaShbSeg_071", "PaShbSeg_072", "PaShbSeg_073", "PaShbSeg_074", "PaShbSeg_075", "PaShbSeg_076", "PaShbSeg_077", "PaShbSeg_078", "PaShbSeg_079", "PaShbSeg_080", "PaShbSeg_081", "PaShbSeg_082", "PaShbSeg_083", "PaShbSeg_084", "PaShbSeg_085", "PaShbSeg_086", "PaShbSeg_087", "PaShbSeg_088", "PaShbSeg_089", "PaShbSeg_090", "PaShbSeg_091", "PaShbSeg_092", "PaShbSeg_093", "PaShbSeg_094", "PaShbSeg_095", "PaShbSeg_096", "PaShbSeg_097", "PaShbSeg_098", "PaShbSeg_099", "PaShbSeg_100", "PaShbSeg_101", "PaShbSeg_102", "PaShbSeg_103", "PaShbSeg_104", "PaShbSeg_105", "PaShbSeg_106", "PaShbSeg_107", "PaShbSeg_108", "PaShbSeg_109", "PaShbSeg_110", "PaShbSeg_111", "PaShbSeg_112", "PaShbSeg_113", "PaShbSeg_114", "PaShbSeg_115", "PaShbSeg_116", "PaShbSeg_117", "PaShbSeg_118", "PaShbSeg_119", "PaShbSeg_120", "PaShbSeg_121", "PaShbSeg_122", "PaShbSeg_123", "PaShbSeg_124", "PaShbSeg_125", "PaShbSeg_126", "PaShbSeg_127"};
 static const u64 g_phash[SEG_N] = {HASH_PART0, HASH_PART1, HASH_PART2, HASH_PART3, HASH_PART4, HASH_PART5, HASH_PART6, HASH_PART7, HASH_PART8, HASH_PART9, HASH_PART10, HASH_PART11, HASH_PART12, HASH_PART13, HASH_PART14, HASH_PART15, HASH_PART16, HASH_PART17, HASH_PART18, HASH_PART19, HASH_PART20, HASH_PART21, HASH_PART22, HASH_PART23, HASH_PART24, HASH_PART25, HASH_PART26, HASH_PART27, HASH_PART28, HASH_PART29, HASH_PART30, HASH_PART31, HASH_PART32, HASH_PART33, HASH_PART34, HASH_PART35, HASH_PART36, HASH_PART37, HASH_PART38, HASH_PART39, HASH_PART40, HASH_PART41, HASH_PART42, HASH_PART43, HASH_PART44, HASH_PART45, HASH_PART46, HASH_PART47, HASH_PART48, HASH_PART49, HASH_PART50, HASH_PART51, HASH_PART52, HASH_PART53, HASH_PART54, HASH_PART55, HASH_PART56, HASH_PART57, HASH_PART58, HASH_PART59, HASH_PART60, HASH_PART61, HASH_PART62, HASH_PART63, HASH_PART64, HASH_PART65, HASH_PART66, HASH_PART67, HASH_PART68, HASH_PART69, HASH_PART70, HASH_PART71, HASH_PART72, HASH_PART73, HASH_PART74, HASH_PART75, HASH_PART76, HASH_PART77, HASH_PART78, HASH_PART79, HASH_PART80, HASH_PART81, HASH_PART82, HASH_PART83, HASH_PART84, HASH_PART85, HASH_PART86, HASH_PART87, HASH_PART88, HASH_PART89, HASH_PART90, HASH_PART91, HASH_PART92, HASH_PART93, HASH_PART94, HASH_PART95, HASH_PART96, HASH_PART97, HASH_PART98, HASH_PART99, HASH_PART100, HASH_PART101, HASH_PART102, HASH_PART103, HASH_PART104, HASH_PART105, HASH_PART106, HASH_PART107, HASH_PART108, HASH_PART109, HASH_PART110, HASH_PART111, HASH_PART112, HASH_PART113, HASH_PART114, HASH_PART115, HASH_PART116, HASH_PART117, HASH_PART118, HASH_PART119, HASH_PART120, HASH_PART121, HASH_PART122, HASH_PART123, HASH_PART124, HASH_PART125, HASH_PART126, HASH_PART127};
+/* stamina-only HUD (config): none of the mod's HUD additions are drawn except the stamina ring / bar */
+#define HUD_MIN (g_shbcfg.hud_stamina_only != 0)
+#define MAP_HEARTS (g_shbcfg.hud_map_hearts && !HUD_MIN)
 #ifdef BUTTON_MAPPING      /* built with features/button_mapping */
 int hud_shield_parts(void);
 /* The remap (button_mapping) and its item side (hud_custom_items) are two switches: without the item side our item
@@ -893,7 +896,7 @@ void *hud_prepare(void *handle, u8 *config) {
         g_parts_tot = BMREMAP && g_shbcfg.hud_custom_items ? (hud_shield_parts() ? PART_N : PART_BASE) : 0;
     u32 kind = str_eq(asset, "PlayerStatus_00") ? 1 : BTNMAP && str_eq(asset, "PaItemMenu_00") ? 3 :
                BTNMAP && str_eq(asset, "PlusMenu_00") ? 4 :
-               g_shbcfg.hud_map_hearts && str_eq(asset, "PaMapCollectNum_00") ? 5 : 0;
+               MAP_HEARTS && str_eq(asset, "PaMapCollectNum_00") ? 5 : 0;
     /* one of our slot buttons: its nested Pa_ReplaceIcon_00 is built next and gets the private copy */
     for (u32 k = 0; inst && !kind && k < (u32)PART_TOT; k++)
         if (str_eq(inst, part_name(k))) { g_repicon_armed = 1; return config; }
@@ -1513,9 +1516,9 @@ static void plates_update(u64 frame) {
         if (g_plates_shown) { plates_hide(frame); g_plates_shown = 0; }
         return;
     }
-    u32 clk = g_shbcfg.hud_clock, rup = g_shbcfg.hud_rupees;
+    u32 clk = g_shbcfg.hud_clock && !HUD_MIN, rup = g_shbcfg.hud_rupees && !HUD_MIN;
     u32 sd = 0, st = 0, hd = 0, ht = 0;
-    u32 col = g_shbcfg.hud_collectibles ? (u32)collect_counts(&sd, &st, &hd, &ht) : 0;
+    u32 col = g_shbcfg.hud_collectibles && !HUD_MIN ? (u32)collect_counts(&sd, &st, &hd, &ht) : 0;
     (void)col;
     /* outside gameplay (loading, menus, cutscenes) nothing is touched except hiding the plates once:
      * setting texts there costs the engine a slow lookup per call */
@@ -2234,9 +2237,10 @@ static u64 g_map_layout;
 u64 g_minimap_dbg[4];   /* 0: the captured MapMenu frame, 1/2: two of its pane records, 3: 1 while moved out */
 /* The nodes that make up the corner map: the paper map, its caps, the player arrow and map icons, the frame and the
  * world-map thumbnail. Arrays, not pointer tables (the module has no relocations). */
-#define MM_N 6
+#define MM_N 8
 static const char g_mm_names[MM_N][20] = {"N_MiniMap_00", "N_MiniMapCap_00", "N_Common_00",
-                                          "N_MapIcon_00", "P_MiniMapFrame_00", "N_WorldMap_00"};
+                                          "N_MapIcon_00", "P_MiniMapFrame_00", "N_WorldMap_00",
+                                          "P_CapDungeon_00", "T_Floor_00"};   /* dungeons: frame, floor */
 static u64 g_mm_rec[MM_N];
 static float g_mm_y[MM_N];   /* the y each pane had when it was bound: the value to put back */
 static u32 g_mm_ok;          /* bit per pane: its y was saved */
@@ -2643,7 +2647,7 @@ static void slots_draw(SlotBtn *set, const u64 *ctrls, u64 frame, const float *l
         ctrl_unfocusable(b->uctl);
         /* an item part with no item (and no fixed texture, like the sword) is hidden */
         u32 empty = (!part_is_button(k) && g_sb_item[k] < 0 && g_sb_force[k][0] <= 1) || bm_part_hidden(k);
-        float sc = empty || !BTNMAP ? 0.0f : g_sb_sc[k] * lay[1];
+        float sc = empty || !BTNMAP || (main_set && HUD_MIN) ? 0.0f : g_sb_sc[k] * lay[1];   /* main_set: the HUD, not the pause menu */
         float px, py;
         sb_xy(lay, k, g_shbcfg.bm_simple, &px, &py);
         if (b->rec) place(b->rec, main_set ? px - ACTIONS_X : px, py, sc, sc, 0.0f);
@@ -2863,7 +2867,7 @@ static void slots_update(u64 frame) {
     /* the game's own item box and dots: hidden while our item buttons are on; their scale is kept the first time and     * given back when the in-game menu switches the item side off (the game does not set it again by itself) */
     static float s_orig[2][2];
     static u64 s_orig_rec[2];
-    for (u32 i = 0; i < 2 && g_sb_hide_stock; i++) {
+    for (u32 i = 0; i < 2 && g_sb_hide_stock && !HUD_MIN; i++) {   /* stamina-only: the game's box stays */
         u64 r = i ? g_stock_dots_rec : g_stock_box_rec;
         if (!r) continue;
         if (BTNMAP) {
@@ -2910,6 +2914,7 @@ static int a_guide_up(void) {
     }
     return r_io && r_a && *(float *)(r_io + 0x78) > 0.5f && *(float *)(r_a + 0x78) > 0.5f;
 }
+int hud_a_context(void) { return a_guide_up(); }   /* features/stamina: A would talk / open / check, not roll */
 static void a_label_update(void) {
     const char *txt = 0;
     if (a_guide_up()) txt = g_aguide_text;
@@ -2952,7 +2957,7 @@ static void slots_labels(u64 frame) {
     g_fld_sc[4] = g_fld_sc[5] = 0.80f * g_sb_lay[1];   /* the labels follow the buttons' size */
     if (g_shbcfg.bm_layout == 3 && g_shbcfg.button_style == 0)
         g_fld_sc[4] *= 0.68f;  /* the jump label is wider than the curved X cap */
-    u32 lbl = !g_shbcfg.bm_simple;   /* simple layout: no X / A buttons, so no labels */
+    u32 lbl = !g_shbcfg.bm_simple && !HUD_MIN;   /* simple layout: no X / A buttons, so no labels */
     put_text(frame, 4, hl(g_hl_jump), xx, xy, lbl && part_phys(SB_X) < PB_L3, LABEL);
     put_text(frame, 5, g_sb_a_label, ax, ay, lbl && g_sb_a_label[0] != 0 && part_phys(SB_A) < PB_L3, LABEL);
 }
@@ -3467,7 +3472,7 @@ static void hud_on_settext(u64 pane, const u64 *ref, u64 lr, const u64 *regs) {
     /* Minus map: append the area heart-piece count to the native Skulltula counter's total text. */
     const char *nm = (const char *)regs[0xF0 / 8];
     if (nm && vptr((u64)nm)) stxt_log(nm, s, len);
-    if (g_shbcfg.hud_map_hearts && nm && vptr((u64)nm) && str_eq(nm, "T_NumTotal_00") && len < 40) {
+    if (MAP_HEARTS && nm && vptr((u64)nm) && str_eq(nm, "T_NumTotal_00") && len < 40) {
         g_map_set_frame = regs[0xF8 / 8];
         u32 sd = 0, st = 0, hd = 0, ht = 0;
         if (collect_counts(&sd, &st, &hd, &ht) && ht) {

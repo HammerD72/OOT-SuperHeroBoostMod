@@ -1,5 +1,5 @@
-/* manual shield: ZL toggles the lock-on camera, L holds the guard while it is
- * active and R3 cancels targeting.
+/* manual shield: ZL toggles the lock-on camera, L holds the guard (this fork: also without a target; MS_FREE_GUARD)
+ * (upstream: only while the lock-on camera is active) and R3 cancels targeting.
  *
  * The two halves are:
  *   - manual_shield_on_input: consumes the physical ZL (target toggle) and
@@ -26,6 +26,11 @@ typedef unsigned char u8;
 /* The guard button: L in the classic layout; with the button remap, the shield role's own virtual bit (L stays
  * an item slot then). */
 static u64 ms_guard_bit(void) { return remap_on() ? VBTN_SHIELD : MS_BTN_L; }
+/* Fork option: L raises the shield without a target too (crouching guard, as in the original game). */
+#define MS_FREE_GUARD 0
+/* features/stamina (fork): exhausted, the shield cannot be raised and a raised one comes down (absent: never) */
+int stamina_guard_blocked(void) __attribute__((weak));
+static int ms_tired(void) { return stamina_guard_blocked && stamina_guard_blocked(); }
 
 int player_dead(void);
 u64 player_get(void);
@@ -331,11 +336,12 @@ void manual_shield_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_re
     g_ms_dbg[1] = g_ms_held;
     g_ms_dbg[2] = g_ms_targeting;
 
-    /* L belongs to the manual shield only while Link is targeting or the shield is up (including its hit
-     * reactions); with no target it reaches the game and keeps its default function. */
+    /* Fork: L is the shield button in gameplay, with or without a target (MS_FREE_GUARD), so it never reaches
+     * the game there (its default L function is given up; the pause menu still gets it). Upstream: L belongs to
+     * the manual shield only while Link is targeting or the shield is up (including its hit reactions). */
     u32 toggle = g_ms_toggle_mode;
     u32 guard_active = g_ms_held != 0;
-    u32 own_l = ms && (ms_target_active() || guard_active || g_ms_last_allowed || g_ms_l_latch);
+    u32 own_l = ms && (MS_FREE_GUARD || ms_target_active() || guard_active || g_ms_last_allowed || g_ms_l_latch);
     /* An L press that started as ours stays ours until it is let go (letting go of the target while
      * holding L must not open the item selector halfway through the press). */
     g_ms_l_latch = (u8)(l && own_l);
@@ -479,7 +485,7 @@ void manual_shield_on_frame(void *scheduler) {
     u64 actor = rd(state, 0x18);
     if (!actor) return;
     g_ms_carrying = (u8)player_carrying(actor);
-    g_ms_held = (u8)(!g_ms_carrying && g_ms_l_raw && ms_target_active());
+    g_ms_held = (u8)(!g_ms_carrying && g_ms_l_raw && (MS_FREE_GUARD || ms_target_active()) && !ms_tired());
     u64 component = get_guard_component((void *)actor);
     if (!component) return;
 
@@ -497,8 +503,8 @@ void manual_shield_on_frame(void *scheduler) {
      * (found live: with the option off the jar stayed in his hands). Leave the game's flags alone meanwhile. */
     if (g_ms_carrying) { g_ms_allowed = 0; g_ms_last_allowed = 0; return; }
 
-    /* The option is standalone: no stamina gate (the stamina feature still
-     * charges its own held/hit costs if it is enabled). */
+    /* Stamina gate (fork): exhausted, g_ms_held is 0 above, so the guard is not allowed and the native guard flag
+     * is cleared below (a raised shield comes down). The stamina feature also charges its own held/hit costs. */
     u32 held = g_ms_held != 0;
     u32 alive = ms_gameplay_state();
     u32 allowed = iface && held && alive && !guard_busy(iface, state);

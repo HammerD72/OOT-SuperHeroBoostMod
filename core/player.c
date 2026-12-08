@@ -30,6 +30,9 @@ u32 hud_frame_count(void);
 #define PEV_ATTACK 8u
 #define PEV_GUARDHIT 16u
 #define PEV_SHOT 32u
+#define PEV_SPIN 512u   /* ChargeAttack*: quick and charged spin attacks */
+#define PEV_SWIMDASH 2048u   /* SwimDash: a dash stroke in the water */
+#define PEV_CLIMBJUMP 1024u   /* ClimbJump: a jump while climbing a wall / vines */
 #define PEV_BOOMERANG 64u
 #define PEV_HAMMER 128u
 #define PEV_BACKFLIP 256u
@@ -82,22 +85,149 @@ u32 player_guard_seq(void) { return g_guard_seq; }
 void player_guard_event(u32 id) { g_guard_calls[id - 6]++; guard_hit(); }
 char g_guard_names[16][24];  /* diagnostic: every distinct state name that starts with "Guard" */
 u32 g_guard_n;
+static int g_in_spin;   /* the previous action state was already a spin (ChargeAttack -> ChargeAttackReverse) */
+
+/* ---- TEST: state-name log, save:/slot_00/shbnames.bin: every distinct body (0) / upper-body (1) state name in the
+ * order first seen, with the frame and how often it was entered. Written at most once a second, when it changed.
+ * Changes nothing the game sees. ---- */
+#define NAME_LOG 0   /* 1: write the log (diagnostic; found HookshotShoot) */
+typedef struct { void *h; } NlFile;
+typedef struct { int flags; } NlWriteOpt;
+extern u32 fs_create_file(const char *path, long long size);
+extern u32 fs_open_file(NlFile *out, const char *path, int mode);
+extern u32 fs_write_file(NlFile f, long long off, const void *buf, unsigned long long size, const NlWriteOpt *opt);
+extern u32 fs_set_file_size(NlFile f, long long size);
+extern void fs_close_file(NlFile f);
+typedef struct { char name[24]; u32 src, first, count, last; } NameLog;
+#define NL_N 256
+static struct { char magic[4]; u32 n; u32 pad[2]; NameLog e[NL_N]; } g_nl;
+static u32 g_nl_dirty, g_nl_written;
+static void nl_note(const char *n, u32 src) {
+    if (!NAME_LOG || !n[0]) return;
+    u32 f = hud_frame_count();
+    for (u32 k = 0; k < g_nl.n; k++) {
+        NameLog *e = &g_nl.e[k];
+        int same = e->src == src;
+        for (int i = 0; i < 24 && same; i++) { if (e->name[i] != n[i]) same = 0; if (!n[i]) break; }
+        if (same) { e->count++; e->last = f; g_nl_dirty = 1; return; }
+    }
+    if (g_nl.n >= NL_N) return;
+    NameLog *e = &g_nl.e[g_nl.n++];
+    for (int i = 0; i < 24; i++) e->name[i] = n[i];
+    e->src = src; e->first = f; e->last = f; e->count = 1;
+    g_nl_dirty = 1;
+}
+static void nl_flush(void) {
+    u32 f = hud_frame_count();
+    if (!NAME_LOG || !g_nl_dirty || f - g_nl_written < 60u) return;
+    NlFile h = {0};
+    long long size = (long long)sizeof g_nl;
+    fs_create_file("save:/slot_00/shbnames.bin", size);
+    if (fs_open_file(&h, "save:/slot_00/shbnames.bin", 2 | 4)) return;
+    NlWriteOpt opt = {1};
+    g_nl.magic[0] = 'S'; g_nl.magic[1] = 'H'; g_nl.magic[2] = 'B'; g_nl.magic[3] = 'N';
+    fs_set_file_size(h, size);
+    fs_write_file(h, 0, &g_nl, sizeof g_nl, &opt);
+    fs_close_file(h);
+    g_nl_dirty = 0;
+    g_nl_written = f;
+}
+static u32 g_hook_frame;   /* frame of the last hookshot / longshot shot that counted (0 = none) */
+#define HOOK_SHOT_GAP 30u  /* frames: Hook_Shoot* states this close together (body and upper-body names, the
+                            * shield-guard variants) are one shot */
 static void classify(const char *n) {
     if (starts(n, "Guard") || starts(n, "Shield")) {
         int known = 0;
         for (u32 k = 0; k < g_guard_n && k < 16; k++) if (eq(g_guard_names[k], n)) known = 1;
         if (!known && g_guard_n < 16) { for (int i = 0; i < 24; i++) g_guard_names[g_guard_n][i] = n[i]; g_guard_n++; }
     }
-    if (eq(n, "Rolling")) { g_pending |= PEV_ROLL; g_ev[0]++; }
+    if (eq(n, "ClimbJump") || eq(n, "LadderJump")) { g_pending |= PEV_CLIMBJUMP; g_ev[1]++; }
+    else if (eq(n, "SwimDash")) { g_pending |= PEV_SWIMDASH; }
+    else if (eq(n, "Rolling")) { g_pending |= PEV_ROLL; g_ev[0]++; }
     else if (starts(n, "CutHammer")) { g_pending |= PEV_HAMMER; g_ev[2]++; }
     else if (starts(n, "BowShoot") || starts(n, "SlingShoot") || starts(n, "SlingshotShoot")) { g_pending |= PEV_SHOT; g_ev[4]++; }
+    else if (starts(n, "HookshotShoot") || starts(n, "LongshotShoot") ||
+             (has_word(n, "Hook") && (has_word(n, "Shoot") || has_word(n, "Shot") || has_word(n, "Fire")))) {
+        /* hookshot / longshot fired (body state HookshotShoot): costs like a shot */
+        u32 f = hud_frame_count();
+        if (!g_hook_frame || f - g_hook_frame >= shb_frames(HOOK_SHOT_GAP)) { g_pending |= PEV_SHOT; g_ev[4]++; }
+        g_hook_frame = f ? f : 1;
+    }
     else if (starts(n, "BoomerangThrow") || eq(n, "BoomerangSt")) { g_pending |= PEV_BOOMERANG; g_ev[2]++; }
     else if (eq(n, "SideStep")) { g_pending |= PEV_SIDESTEP; g_ev[0]++; }
     else if (starts(n, "BackFlip")) { g_pending |= PEV_BACKFLIP; g_ev[0]++; }
     else if (eq(n, "Jump")) { g_pending |= PEV_JUMP; g_ev[1]++; }
     else if (starts(n, "Guard") && !has_word(n, "Fail") && (has_hit(n) || has_word(n, "Break") || has_word(n, "Reaction") || has_word(n, "Repel"))) guard_hit();
-    else if (starts(n, "Cut") || starts(n, "ChargeAttack") || starts(n, "JumpCut") || starts(n, "Stab"))
+    else if (starts(n, "ChargeAttack")) { if (!g_in_spin) g_pending |= PEV_SPIN; g_ev[2]++; }   /* one spin, one cost */
+    else if (starts(n, "Cut") || starts(n, "JumpCut") || starts(n, "Stab"))
         { g_pending |= PEV_ATTACK; g_ev[2]++; }
+}
+
+/* ---- exhausted sword attacks (features/stamina: stamina_fatigued) ----
+ * While exhausted, sword swings play at FATIGUE_RATE speed and deal FATIGUE_DAMAGE_PCT of their damage.
+ * Speed: the player's animation-step component ([table+0x40]) has its step-rate scale float at +0x98 (the same field
+ * REXCRAFT88's Hero Mode measured: OOT-Mods-by-rexcraft88, native/stamina). It is saved when a slowed swing starts,
+ * written every frame of the swing and put back after it.
+ * Damage: an enemy's life is remembered per actor; when it drops while the player is (or just was) in a melee
+ * state and exhausted, half of the drop is given back. A hit that kills is left as it is (the game has already
+ * handled the death). */
+#define FATIGUE_RATE 0.75f
+#define FATIGUE_DAMAGE_PCT 50
+#define MELEE_WINDOW 8u   /* frames after a melee state in which an enemy's life drop counts as our hit */
+int stamina_fatigued(void) __attribute__((weak));
+static int fatigued(void) { return stamina_fatigued && stamina_fatigued(); }
+static int melee_state(const char *n) {
+    return starts(n, "Cut") || starts(n, "ChargeAttack") || starts(n, "JumpCut") || starts(n, "Stab");
+}
+static u32 g_melee_frame;      /* last frame the player was in a melee state (0 = never) */
+static u64 g_fat_anim;
+static float g_fat_saved;
+static u32 g_fat_on;
+u32 g_fat_dbg[4];              /* diagnostic: slowed swings, frames slowed, hits halved, life given back */
+static void fatigue_rate(u64 comp) {
+    u64 anim = rd(comp, 0x40);
+    if (g_fat_on && g_fat_anim != anim) g_fat_on = 0;   /* a new component (area change): never write the old one */
+    if (anim < 0x10000ULL) { g_fat_on = 0; return; }
+    volatile float *rate = (volatile float *)(anim + 0x98);
+    if (fatigued() && melee_state(g_cur)) {
+        if (!g_fat_on) {
+            float r = *rate;
+            if (!(r > 0.01f && r < 16.0f)) return;      /* not a sane rate: leave it alone */
+            g_fat_saved = r; g_fat_anim = anim; g_fat_on = 1;
+            g_fat_dbg[0]++;
+        }
+        float t = g_fat_saved * FATIGUE_RATE;
+        if (*rate != t) *rate = t;
+        g_fat_dbg[1]++;
+    } else if (g_fat_on) {
+        *rate = g_fat_saved;
+        g_fat_on = 0;
+    }
+}
+typedef struct { u64 actor; int last, max; } EnemyLife;
+static EnemyLife g_el[48];
+static u32 g_el_next;
+static void fatigue_damage(u64 actor, u64 life) {
+    u64 rec = rd(life, 0x1C10), mrec = rd(life, 0x1C18);
+    if (!rec || !mrec) return;
+    volatile int *cur = (volatile int *)(rec + 8);
+    int c = *cur, m = *(volatile int *)(mrec + 8);
+    EnemyLife *e = 0;
+    for (int i = 0; i < 48; i++) if (g_el[i].actor == actor) { e = &g_el[i]; break; }
+    if (!e || e->max != m) {                           /* first seen (or a reused actor pointer): just remember */
+        if (!e) { e = &g_el[g_el_next++ % 48u]; e->actor = actor; }
+        e->last = c; e->max = m;
+        return;
+    }
+    if (c < e->last && c > 0 && g_melee_frame && hud_frame_count() - g_melee_frame <= shb_frames(MELEE_WINDOW) && fatigued()) {
+        int back = (int)(((long long)(e->last - c) * (100 - FATIGUE_DAMAGE_PCT)) / 100);
+        if (back > 0) {
+            c += back;
+            *cur = c;
+            g_fat_dbg[2]++; g_fat_dbg[3] += (u32)back;
+        }
+    }
+    e->last = c;
 }
 
 /* ---- combat = a hostile enemy close to the player ----
@@ -196,6 +326,7 @@ static void enemy_check(u64 actor, u64 comp, u64 life, const char *n) {
     g_scaling_name = n;
     enemy_scale(actor, life);
     shb_enemybar_note(actor, life, n);                       /* health bars (core/enemybar.c) */
+    fatigue_damage(actor, life);
     if (g_player_actor == 1) return;
     u64 rec = rd(life, 0x1C10);
     if (rec && *(volatile int *)(rec + 8) <= 0) return;      /* dead (ragdoll still updating) */
@@ -275,11 +406,16 @@ void player_track(u64 actor) {
         if (!eq(g_cur2, g_prev2)) {
             for (int i = 0; i < 24; i++) g_prev2[i] = g_cur2[i];
             classify(g_cur2);
+            nl_note(g_cur2, 1);
         }
     }
+    if (melee_state(g_cur)) g_melee_frame = nowf ? nowf : 1;
+    fatigue_rate(comp);
     if (!eq(g_cur, g_prev)) {
         for (int i = 0; i < 24; i++) g_prev[i] = g_cur[i];
         classify(g_cur);
+        nl_note(g_cur, 0);
+        g_in_spin = starts(g_cur, "ChargeAttack");
         /* log first distinct names seen (diagnostic) */
         int known = 0;
         for (u32 k = 1; k < g_names_n + 1 && k < 16; k++) if (eq(g_names_seen[k], g_cur)) known = 1;
@@ -288,6 +424,7 @@ void player_track(u64 actor) {
             for (int i = 0; i < 24; i++) g_names_seen[g_names_n][i] = g_cur[i];
         }
     }
+    nl_flush();
 }
 
 u64 player_get(void) { return g_player_comp == 1 ? 0 : g_player_comp; }
@@ -301,6 +438,38 @@ u32 player_take_events(void) {
 /* current action-state name equals / starts with */
 int player_state_is(const char *name) { return eq(g_cur, name); }
 int player_state_starts(const char *prefix) { return starts(g_cur, prefix); }
+/* shield up: standing / moving guard (ShieldGuard*), crouching guard (CrouchGuard*) and the blocked-hit
+ * reactions while it stays up (GuardHit, GuardBeam*). Not GuardFailHit / GuardBreak: the guard is gone. */
+/* climbing: walls and vines (Climb*), ladders (Ladder*) and hanging from a ledge (CliffHold*); not the falls off
+ * them nor landing at the foot of a ladder */
+/* swimming on the surface or diving (Swim*); not walking the bottom in the iron boots (HeavySwim*), not climbing
+ * out of the water (SwimHangClimb, SwimToClimb) and not drowning (SwimDead) */
+int player_swimming(void) {
+    return starts(g_cur, "Swim") && !starts(g_cur, "SwimDead") && !starts(g_cur, "SwimHangClimb") &&
+           !starts(g_cur, "SwimToClimb");
+}
+/* The current action state has just (re)started, also when a state restarts itself (SwimDash into SwimDash, a new
+ * stroke): bit 0x80 of player+0x34 is set on that frame and player+0x138 is 1 on the frame after. Presses the game
+ * ignores set neither (swim log, 2026-11-18). */
+int player_state_restarted(void) {
+    u64 pl = player_get();
+    if (pl < 0x10000ULL) return 0;
+    return ((*(volatile unsigned char *)(pl + 0x34)) & 0x80) || *(volatile u32 *)(pl + 0x138) == 1;
+}
+int player_climbing(void) {
+    if (has_word(g_cur, "Fall")) return 0;
+    return (starts(g_cur, "Climb") && !starts(g_cur, "ClimbEd")) || (starts(g_cur, "Ladder") && !starts(g_cur, "LadderLand")) ||
+           starts(g_cur, "CliffHold");
+}
+/* shield up: L held while targeting (manual shield's guard request, when that feature is built in), or a guard
+ * state; while locked on the guard states are named LockOn_Wait_ShieldGuard, Pose_Sword_ShieldGuard ... */
+extern unsigned char g_ms_held __attribute__((weak));
+int player_guarding(void) {
+    if (&g_ms_held && g_ms_held) return 1;
+    if (has_word(g_cur, "Fail") || has_word(g_cur, "Break")) return 0;
+    return has_word(g_cur, "ShieldGuard") || starts(g_cur, "CrouchGuard") || starts(g_cur, "GuardHit") ||
+           starts(g_cur, "GuardBeam") || starts(g_cur, "Guard_");
+}
 const char *player_state_name(void) { return g_cur; }
 
 /* 1 while the player exists, is alive and his update ran within the last frames (not in menus/pause) */

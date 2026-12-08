@@ -6,13 +6,16 @@
 
 /* Stamina system hooks (independent implementation).
  *
- *  - Y (sword): costs stamina during combat; blocked at 0 in combat.
+ *  - Y (sword): costs stamina during combat.
  *  - A (dodge): costs stamina only when it actually rolls, i.e. when pressed with the
  *    stick deflected (standing still A costs nothing).
- *  - Running (stick fully deflected) drains stamina gradually; at 0 the stick is halved so
- *    the player can only walk.
- *  - X (jump): costs stamina; with none left the jump is blocked.
- *  Once empty, stamina must recover to EXHAUST_RECOVER before running/jumping/rolling again.
+ *  - Sprinting (A held while moving) drains stamina gradually.
+ *  - X (jump): costs stamina.
+ *  Exhausted (empty, until it refills completely): the evasive actions are blocked (roll, jump, backflip, sidestep,
+ *  sprint), and sword attacks stay available but play at FATIGUE_RATE speed and deal FATIGUE_DAMAGE of their damage
+ *  (core/player.c applies both through stamina_fatigued()). Link also moves at TIRED_MOVE_SPEED on the ground and the
+ *  shield cannot be raised (features/manual_shield asks stamina_guard_blocked(); a raised shield comes down). Items
+ *  are not limited.
  * Values are placeholders (stamina_default_config + the constants below).
  */
 
@@ -23,23 +26,35 @@ u32 player_take_events(void);
 u32 player_guard_seq(void);
 static u32 g_guard_seen, g_inactive_since;
 static volatile u32 g_sprint_a;   /* A held and not taken away by the stamina rules (last input read) */
+static volatile u32 g_tired;      /* exhausted and the costly actions are locked (the input filter's lock) */
+#define TIRED_MOVE_SPEED 0.75f    /* exhausted: Link's ground speed is scaled by this (walking and running) */
 
 /* Ground-movement hook (main+0x9352F0, x0 player, x1 direction, s0 speed). Only the player's own call (it returns to
  * main+0x934994) is touched: while A (or L3, when enabled) is held his speed is multiplied by the sprint setting, as
- * the game's own sprint is "A held while moving". Rolling, swimming and climbing do not go through this call. */
+ * the game's own sprint is "A held while moving", and while exhausted by TIRED_MOVE_SPEED. Rolling, swimming and
+ * climbing do not go through this call (swimming is slowed through the stick instead). */
 extern char MAIN_SCHED_VT[];
-u32 g_speed_dbg[2];   /* calls from the player's site, calls boosted */
+u32 g_speed_dbg[2];   /* calls from the player's site, calls changed */
 void stamina_speed_hook(void *regs) {
     unsigned pct = g_shbcfg.sprint_speed_pct;
-    if (pct == 100 || pct < 50 || pct > 400) return;
+    int boost = pct != 100 && pct >= 50 && pct <= 400;
+    u32 tired = g_tired;
+    if (!boost && !tired) return;
     u64 base = (u64)MAIN_SCHED_VT - 0x4B05318ull;
     u64 lr = *(u64 *)((unsigned char *)regs + 0x08);   /* saved x30 = return address of this call */
     if (lr != base + 0x934994ull) return;
     g_speed_dbg[0]++;
-    if (!g_sprint_a) return;
+    float k = tired ? TIRED_MOVE_SPEED : 1.0f;
+    if (boost && g_sprint_a) k = k * (float)pct / 100.0f;
+    if (k == 1.0f) return;
     float *s0 = (float *)((unsigned char *)regs + 0xB0);   /* saved d0: the speed argument */
-    *s0 = *s0 * (float)pct / 100.0f;
+    *s0 = *s0 * k;
     g_speed_dbg[1]++;
+}
+/* features/manual_shield: no guard while exhausted (combat-only presets: in combat), where blocking costs stamina */
+int stamina_guard_blocked(void) {
+    unsigned p = g_shbcfg.preset;
+    return g_tired && (p == 2 ? 0 : p == 3 ? g_shbcfg.cost_block : 1);
 }
 int player_state_is(const char *name);
 int player_state_starts(const char *prefix);
@@ -48,6 +63,10 @@ int player_dead(void);
 int player_max_life(void);
 int player_in_combat(void);
 void player_mark_combat(void);
+int player_guarding(void);
+int player_climbing(void);
+int player_swimming(void);
+int player_state_restarted(void);
 
 /* Capacity: 75 (= 75% of the original 100) up to 3 hearts; every heart after the 3rd adds 75/17, so 20 hearts = 150. */
 #define STAMINA_BASE 75.0f
@@ -61,13 +80,32 @@ void player_mark_combat(void);
 #define PEV_BOOMERANG 64u
 #define PEV_HAMMER 128u
 #define PEV_BACKFLIP 256u
+#define PEV_SPIN 512u
+#define PEV_CLIMBJUMP 1024u
+#define PEV_SWIMDASH 2048u
 
 #define LIFE_QUARTERS 20u       /* placeholder: 5 hearts, not read from the game yet */
 #define COMBAT_HOLD_FRAMES 180u
 #define DT_FRAME (1.0f / 60.0f)
 
 #define JUMP_COST 8.0f
-#define RUN_DRAIN_PER_SEC 7.0f
+#define SPIN_COST 12.0f            /* spin attack (quick or charged): a plain swing is 8 */
+#define GUARD_HOLD_PER_SEC 1.0f    /* shield held up */
+/* TEST: climbing costs stamina (set to 0 to turn it off) */
+#define CLIMB_STAMINA 1
+#define CLIMB_DRAIN_PER_SEC 1.0f    /* on a wall / vines / ladder / hanging from a ledge */
+#define CLIMB_JUMP_COST 10.0f
+/* TEST: swimming costs stamina (set to 0 to turn it off) */
+#define SWIM_STAMINA 1
+#define SWIM_DRAIN_PER_SEC 0.5f
+#define SWIM_DASH_COST 5.0f
+#define SWIM_DASH_MERGE 4u       /* frames: two stroke signals this close together are one stroke */
+#define SWIM_STROKE_CYCLE 36u    /* frames: one visible stroke while the dash is kept going (about 0.6 s, from a capture) */
+#define SWIM_TIRED_SPEED 0.75f   /* out of stamina: the stick is scaled, so Link swims slower */
+#define CLIMB_JUMP_MERGE 4u      /* frames: two jump-start signals this close together are one jump */
+#define CLIMB_JUMP_CYCLE 20u     /* frames: a jump restarted by a press during a jump costs only after this long (one visible jump) */
+#define RUN_DRAIN_PER_SEC 8.0f
+#define SHOT_COST 8.0f              /* bow / slingshot / hookshot / longshot shot (a sword swing is 8) */
 #define EXHAUST_RECOVER 15.0f
 #define REGEN_DELAY 0.8f             /* seconds without actions before refilling */
 #define COMBAT_REGEN_DELAY 1.8f      /* ... while in combat (an enemy is on the player or he just fought) */
@@ -77,7 +115,6 @@ void player_mark_combat(void);
 #define STICK_MAX 32767.0f
 #define STICK_MOVE2 (0.30f * 0.30f * STICK_MAX * STICK_MAX)   /* deflected enough to roll/walk */
 #define STICK_RUN2 (0.85f * 0.85f * STICK_MAX * STICK_MAX)    /* running */
-#define STICK_FAST2 (0.55f * 0.55f * STICK_MAX * STICK_MAX)   /* limited when exhausted */
 
 /* Diagnostics read by tools/live_check.py (in .data so they are file-backed). */
 u64 g_st_seen = 0x100000000ull;  /* OR of every button mask seen at site 3 (+base) */
@@ -117,6 +154,29 @@ static int cost_on(int kind) {
     return !combat_only_mode() || player_in_combat();
 }
 
+/* Exhausted and the costly actions are locked (combat-only presets: only in combat): core/player.c slows the sword
+ * swings and halves their damage while this is set, if attacks cost stamina under the current preset. */
+static u32 g_fatigue;
+int stamina_fatigued(void) { return g_fatigue; }
+static int attack_costs(void) {
+    unsigned p = g_shbcfg.preset;
+    return p == 2 ? 0 : p == 3 ? g_shbcfg.cost_attack : 1;
+}
+int hud_button_swap(void);   /* core/hud.c: the game's Swap Jump Controls option (jump on B instead of X) */
+int hud_a_context(void);     /* core/hud.c: the game's A prompt (talk, open, check ...) is up */
+/* Buttons that start an evasive action right now: jump (X, or B with the game's swap), and A while moving or
+ * targeting (roll, sprint, backflip, sidestep, jump attack). A standing still, or with the game's A prompt up
+ * while not targeting, talks / opens / checks and is left alone. */
+static u64 evasive_mask(int jump, int dodge, u32 moving) {
+    u64 m = 0;
+    if (jump) m |= hud_button_swap() ? BTN_B : BTN_X;
+    if (dodge) {
+        int targeting = player_state_starts("LockOn");
+        if (targeting || (moving && !hud_a_context())) m |= BTN_A;
+    }
+    return m;
+}
+
 static void ensure_init(void) {
     if (g_initialized) return;
     stamina_default_config(&g_config);
@@ -138,14 +198,6 @@ static float stick_mag2(const HidView *v) {
         if (m > best) best = m;
     }
     return best;
-}
-
-static void halve_stick(const HidView *v) {
-    for (u32 i = 0; i < v->count; i++) {
-        volatile int *p = (volatile int *)((unsigned char *)v->samples + (u64)i * HID_STRIDE + 0x10);
-        p[0] = p[0] / 2;
-        p[1] = p[1] / 2;
-    }
 }
 
 /* L3 sprint: the game only plays the sprint animation while A is held, and pressing A while
@@ -239,10 +291,111 @@ static void l3_inject_a(const HidView *v, u64 buttons, u32 moving) {
 static u32 g_run_hold;
 u32 g_st_guard;           /* diagnostic: guard hits that cost stamina */
 float g_st_lowest = 1.0e9f;   /* diagnostic: lowest stamina right after a guard hit */
+static u32 g_jump_pressed;      /* the jump button went down since the last frame (the player's own press) */
+static u32 g_climb_jump_frame;  /* frame of the last climb jump that cost */
+static u32 g_dash_pressed;      /* the swim-dash button (the jump button: X, or B with Swap Jump Controls) went down */
+static u32 g_swim_dash_frame;   /* frame of the last stroke that cost (0 = none yet) */
+static u32 g_drop_tick;   /* frames since Link ran out of stamina while climbing */
 static void spend(float cost) {
     g_stamina.stamina -= cost * g_stamina.drain_multiplier;
     if (g_stamina.stamina < 0.0f) g_stamina.stamina = 0.0f;
     g_stamina.idle_seconds = 0.0f;
+}
+
+/* Buttons that went down in samples not looked at before. The game reads a history of samples (sampling number at
+ * +0, newest first) and OR-ing them all hides presses repeated faster than the history is long: the button looks
+ * held the whole time. Walking the new samples oldest first sees every press. */
+static long long g_seq_last = -1;
+static u64 g_seq_btns;
+static u64 fresh_presses(const HidView *v) {
+    u64 out = 0;
+    long long cur = g_seq_last, top = -1;
+    for (u32 i = 0; i < v->count; i++) {
+        long long s = *(volatile long long *)((unsigned char *)v->samples + (u64)i * HID_STRIDE);
+        if (s > top) top = s;
+    }
+    if (top < cur) cur = -1;   /* numbering started over (controller reconnected) */
+    for (u32 k = 0; k < v->count; k++) {
+        long long best = 0;
+        u32 bi = 0xFFFFFFFFu;
+        for (u32 i = 0; i < v->count; i++) {
+            long long s = *(volatile long long *)((unsigned char *)v->samples + (u64)i * HID_STRIDE);
+            if (s > cur && (bi == 0xFFFFFFFFu || s < best)) { best = s; bi = i; }
+        }
+        if (bi == 0xFFFFFFFFu) break;
+        u64 b = hid_get_buttons(v, bi);
+        out |= b & ~g_seq_btns;
+        g_seq_btns = b;
+        cur = best;
+    }
+    g_seq_last = cur;
+    return out;
+}
+
+/* ---- TEST: swim log, save:/slot_00/shbswim.bin (one entry per frame in the water, written when Link leaves it).
+ * Changes nothing the game sees. ---- */
+#define SWIM_LOG 0   /* 1: write the swim / climb log (diagnostic) */
+const char *player_state_name(void);
+typedef struct { void *h; } SlFile;
+typedef struct { int flags; } SlWriteOpt;
+extern u32 fs_create_file(const char *path, long long size);
+extern u32 fs_open_file(SlFile *out, const char *path, int mode);
+extern u32 fs_write_file(SlFile f, long long off, const void *buf, unsigned long long size, const SlWriteOpt *opt);
+extern u32 fs_set_file_size(SlFile f, long long size);
+extern void fs_close_file(SlFile f);
+typedef struct { u32 frame, calls, seq_new, seq_old, merged, tapped, flags; float stamina; char st[16];
+                 unsigned char pl[0x600], anim[0x100]; } SwimLog;   /* pl: player component +0..+0x600, anim: [table+0x40] +0..+0x100 */
+extern u64 g_player_comp, g_player_table;
+#define SL_N 256
+static SwimLog g_sl[SL_N];
+static u32 g_sl_n, g_sl_calls, g_sl_dumped, g_sl_was;
+static u64 g_sl_tap;
+static long long g_sl_seq_new, g_sl_seq_old;
+static void sl_view(const HidView *v, u64 tapped) {
+    long long hi = -1, lo = -1;
+    for (u32 i = 0; i < v->count; i++) {
+        long long s = *(volatile long long *)((unsigned char *)v->samples + (u64)i * HID_STRIDE);
+        if (s > hi) hi = s;
+        if (lo < 0 || s < lo) lo = s;
+    }
+    g_sl_seq_new = hi; g_sl_seq_old = lo;
+    g_sl_tap |= tapped;
+    g_sl_calls++;
+}
+static void sl_dump(void) {
+    static unsigned char hdr[16] = {'S', 'W', 'L', 'G', 2};
+    u32 n = g_sl_n;
+    for (int i = 0; i < 4; i++) hdr[8 + i] = (unsigned char)(n >> (8 * i));
+    long long size = 16 + (long long)sizeof g_sl;
+    SlFile f = {0};
+    fs_create_file("save:/slot_00/shbswim.bin", size);
+    if (fs_open_file(&f, "save:/slot_00/shbswim.bin", 2 | 4)) return;
+    SlWriteOpt opt = {1};
+    fs_set_file_size(f, size);
+    fs_write_file(f, 0, hdr, 16, &opt);
+    fs_write_file(f, 16, g_sl, sizeof g_sl, &opt);
+    fs_close_file(f);
+    g_sl_dumped = n;
+}
+static void sl_frame(u32 now, u64 merged, u32 flags) {
+    int wet = player_swimming() || player_climbing();
+    if (wet && (player_state_starts("SwimDash") || player_state_starts("Climb") ||
+                player_state_starts("Ladder"))) {   /* dash / climb / ladder frames only */
+        SwimLog *e = &g_sl[g_sl_n % SL_N];
+        const char *st = player_state_name();
+        e->frame = now; e->calls = g_sl_calls; e->seq_new = (u32)g_sl_seq_new; e->seq_old = (u32)g_sl_seq_old;
+        e->merged = (u32)merged; e->tapped = (u32)g_sl_tap; e->flags = flags; e->stamina = g_stamina.stamina;
+        for (int i = 0; i < 16; i++) e->st[i] = st[i];
+        u64 pl = g_player_comp, an = g_player_table > 0x10000ULL ? *(volatile u64 *)(g_player_table + 0x40) : 0;
+        for (int i = 0; i < 0x600; i++) e->pl[i] = pl > 0x10000ULL ? *(volatile unsigned char *)(pl + i) : 0;
+        for (int i = 0; i < 0x100; i++) e->anim[i] = an > 0x10000ULL ? *(volatile unsigned char *)(an + i) : 0;
+        g_sl_n++;
+    } else if (!wet && g_sl_was && g_sl_n != g_sl_dumped) {
+        sl_dump();
+    }
+    g_sl_was = wet;
+    g_sl_tap = 0;
+    g_sl_calls = 0;
 }
 
 void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) {
@@ -263,11 +416,15 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
         g_l3_on = 0;
         g_l3_neutral = 0;
         player_take_events();
+        g_fatigue = 0;
+        g_tired = 0;
         hud_set_tired(0);
         hud_set_stamina(g_stamina.stamina, g_stamina.cap, 0.0f);
         return;
     }
     if (!g_shbcfg.stamina_enabled) {   /* stamina system switched off in the config */
+        g_fatigue = 0;
+        g_tired = 0;
         u64 b = hid_merge_buttons(&view);
         l3_inject_a(&view, b, stick_mag2(&view) > STICK_MOVE2);
         g_sprint_a = ((b & BTN_A) || l3_sprint(b)) != 0;
@@ -282,6 +439,15 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
     g_st_count = count;
     u64 pressed = buttons & ~g_prev_buttons;
     g_prev_buttons = buttons;
+    u64 tapped = pressed | fresh_presses(&view);   /* every press, also when mashed (used for the stroke / jump counts) */
+    if (SWIM_LOG) sl_view(&view, tapped);
+    if (tapped & (hud_button_swap() ? BTN_B : BTN_X)) g_dash_pressed = 1;   /* swim dash = the jump button (swim log, 2026-11-18) */
+    if (tapped & (hud_button_swap() ? BTN_B : BTN_X)) {   /* stick pulled down: that is a drop, not a jump */
+        int down = 0;
+        for (u32 i = 0; i < count; i++)
+            if (((volatile int *)((unsigned char *)view.samples + (u64)i * HID_STRIDE + 0x10))[1] < -16000) down = 1;
+        if (!down) g_jump_pressed = 1;
+    }
 
     float m2 = stick_mag2(&view);
     u32 moving = m2 > STICK_MOVE2;
@@ -306,6 +472,7 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
         if (!g_inactive_since) g_inactive_since = now ? now : 1;
         if (now - g_inactive_since > shb_frames(60u)) g_guard_seen = player_guard_seq();
         g_combat_hold = 0;
+        g_tired = 0;   /* no slow-down or shield block in scripted scenes */
         hud_set_tired(0);
         hud_set_stamina(g_stamina.stamina, g_stamina.cap, 0.0f);
         return;
@@ -334,6 +501,48 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
             stamina_begin_action(&g_stamina, &g_config, ACTION_SLASH, 0, 0, ++g_action_token);
             g_st_dbg[4]++;
         }
+        if ((ev & PEV_SPIN) && cost_on(K_ATTACK)) {
+            g_combat_hold = COMBAT_HOLD_FRAMES;
+            g_stamina.in_combat = 1;
+            spend(SPIN_COST);
+            g_st_dbg[4]++;
+        }
+        /* Climb jump: charged on the frame the game starts the jump, not on the button press. The first jump is an
+         * entry into ClimbJump; a jump chained from a jump keeps the state name (ClimbJump into ClimbJump) but the
+         * game marks the restart (player_state_restarted), the same as a swim stroke. Presses the game ignores
+         * start nothing and cost nothing. The game restarts the jump on every press during a jump, but Link only does
+         * a new visible jump about every CLIMB_JUMP_CYCLE frames, so a restart costs only after that long. */
+        u32 jlog = g_jump_pressed ? 16u : 0u;
+        if (CLIMB_STAMINA && cost_on(K_JUMP)) {
+            u32 since = g_climb_jump_frame ? now - g_climb_jump_frame : 0xFFFFFFFFu;
+            int jumped = ((ev & PEV_CLIMBJUMP) && since >= shb_frames(CLIMB_JUMP_MERGE)) ||
+                         ((player_state_is("ClimbJump") || player_state_is("LadderJump")) && player_state_restarted() &&
+                          since >= shb_frames(CLIMB_JUMP_CYCLE));
+            if (jumped) {
+                jlog |= 32u;
+                spend(CLIMB_JUMP_COST);
+                g_climb_jump_frame = now ? now : 1;
+                g_st_dbg[1]++;
+            }
+        }
+        g_jump_pressed = 0;
+        /* Swim dash: 5 per visible stroke. A dash from SwimWait/SwimMove (an entry into SwimDash) always costs. Pressing
+         * during a dash restarts it (SwimDash into SwimDash, marked by player_state_restarted) on every press, but
+         * Link only shows a new stroke about every SWIM_STROKE_CYCLE frames, so a restart costs only once that much
+         * time has passed since the last charge; mashing faster keeps the dash going without paying for each press. */
+        u32 slf = ((ev & PEV_SWIMDASH) ? 1u : 0u) | (g_dash_pressed ? 2u : 0u) | (g_exhausted ? 8u : 0u) | (frames << 8) | jlog;
+        if (SWIM_STAMINA && cost_on(K_SPRINT)) {
+            u32 since = g_swim_dash_frame ? now - g_swim_dash_frame : 0xFFFFFFFFu;
+            int entry = (ev & PEV_SWIMDASH) && since >= shb_frames(SWIM_DASH_MERGE);
+            int restart = player_state_starts("SwimDash") && player_state_restarted() && since >= shb_frames(SWIM_STROKE_CYCLE);
+            if (entry || restart) {
+                spend(SWIM_DASH_COST);
+                g_swim_dash_frame = now ? now : 1;
+                slf |= 4u;
+            }
+        }
+        g_dash_pressed = 0;
+        if (SWIM_LOG) sl_frame(now, buttons, slf);
         if ((ev & PEV_ROLL) && cost_on(K_ROLL)) {
             g_combat_hold = COMBAT_HOLD_FRAMES;
             spend(g_config.roll_cost);
@@ -347,9 +556,9 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
             g_combat_hold = COMBAT_HOLD_FRAMES;
             spend(g_config.sidestep_cost);
         }
-        if ((ev & PEV_SHOT) && cost_on(K_SHOOT)) {   /* bow / slingshot: half an attack */
+        if ((ev & PEV_SHOT) && cost_on(K_SHOOT)) {   /* bow / slingshot / hookshot */
             g_combat_hold = COMBAT_HOLD_FRAMES;
-            spend(g_config.weapon_cost[0] * 0.5f);
+            spend(SHOT_COST);
         }
         if ((ev & PEV_BOOMERANG) && cost_on(K_ATTACK)) {
             g_combat_hold = COMBAT_HOLD_FRAMES;
@@ -387,6 +596,24 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
             g_stamina.idle_seconds = 0.0f;
             g_st_dbg[2]++;
         }
+        /* TEST: swimming drains slowly and keeps the refill off while Link is in the water */
+        if (SWIM_STAMINA && player_swimming() && cost_on(K_SPRINT)) {
+            if (g_stamina.stamina > 0.0f) g_stamina.stamina -= SWIM_DRAIN_PER_SEC * dt * g_stamina.drain_multiplier;
+            if (g_stamina.stamina < 0.0f) g_stamina.stamina = 0.0f;
+            g_stamina.idle_seconds = 0.0f;
+        }
+        /* TEST: climbing drains slowly and keeps the refill off while Link is on the wall */
+        if (CLIMB_STAMINA && player_climbing() && cost_on(K_JUMP)) {
+            if (g_stamina.stamina > 0.0f) g_stamina.stamina -= CLIMB_DRAIN_PER_SEC * dt * g_stamina.drain_multiplier;
+            if (g_stamina.stamina < 0.0f) g_stamina.stamina = 0.0f;
+            g_stamina.idle_seconds = 0.0f;
+        }
+        /* Shield held up: a slow drain, and no refill while it stays up (combat-only presets: only in combat). */
+        if (player_guarding() && cost_on(K_BLOCK) && (!combat_only_mode() || player_in_combat())) {
+            if (g_stamina.stamina > 0.0f) g_stamina.stamina -= GUARD_HOLD_PER_SEC * dt * g_stamina.drain_multiplier;
+            if (g_stamina.stamina < 0.0f) g_stamina.stamina = 0.0f;
+            g_stamina.idle_seconds = 0.0f;
+        }
         /* Refill: after a short pause without any action (moving is fine); once exhausted the
          * pause is longer but the refill is twice as fast. spend()/drain reset idle_seconds. */
         g_stamina.idle_seconds += dt;
@@ -410,29 +637,61 @@ void stamina_on_input(u32 site, void *a0, void *a1, void *a2, u32 stock_result) 
     unsigned preset = g_shbcfg.preset;
     int lock = g_exhausted;                       /* exhausted (yellow): the costly actions are blocked */
     if (combat_only_mode() && !player_in_combat()) lock = 0;
+    /* Exhausted: the evasive actions are blocked (no forced walk: Link is slowed to TIRED_MOVE_SPEED instead, and
+     * the shield is held back by features/manual_shield; sword and items stay). */
     if (lock) {
-        if (preset == 2) strip |= BTN_A;          /* sprint only: no sprinting (A) */
-        else if (preset == 3) {                   /* advanced: block only what costs */
-            if (g_shbcfg.cost_jump) strip |= BTN_X;
-            if (g_shbcfg.cost_roll || g_shbcfg.cost_sprint) strip |= BTN_A;
-            if (g_shbcfg.cost_attack) strip |= BTN_Y;
-            if (g_shbcfg.cost_block) strip |= BTN_ZL;
-            if (g_shbcfg.cost_attack || g_shbcfg.cost_shoot) strip |= BTN_B | BTN_L | BTN_R | BTN_ZR;
-        } else strip |= BTN_A | BTN_B | BTN_X | BTN_Y | BTN_L | BTN_R | BTN_ZL | BTN_ZR;   /* only walking is left */
+        if (preset == 2) strip |= evasive_mask(0, 1, moving);   /* sprint only: no sprinting / rolling (A) */
+        else if (preset == 3)                                     /* advanced: only what costs */
+            strip |= evasive_mask(g_shbcfg.cost_jump, g_shbcfg.cost_roll || g_shbcfg.cost_sprint, moving);
+        else strip |= evasive_mask(1, 1, moving);
     } else if (g_exhausted && sprint_enabled()) {
-        strip |= BTN_A;                           /* combat-only presets: sprinting is still limited out of combat */
+        strip |= evasive_mask(0, 1, moving);      /* combat-only presets: sprinting is still limited out of combat */
     }
-    if (g_stamina.in_combat && g_stamina.stamina <= 0.0f && cost_on(K_ATTACK)) strip |= BTN_Y;   /* no sword at 0 */
     /* Dialogues, shops and other events (Evt* states) choose with the stick and confirm with A / B: never filtered. */
     if (player_state_starts("Evt")) { strip = 0; lock = 0; }
     /* Menus (pause, map ...) keep every button: the pause menu assigns items with X / Y / L / R. */
     if (hud_game_covered()) { strip = 0; lock = 0; }
-    if (lock && preset != 2 && m2 > STICK_FAST2) halve_stick(&view);   /* exhausted: walk only */
+    g_fatigue = lock && attack_costs();
+    g_tired = (u32)lock;
     g_sprint_a = sprint_held && !(strip & BTN_A);
     if (strip) {
         for (u32 i = 0; i < count; i++) {
             u64 b = hid_get_buttons(&view, i);
             hid_set_buttons(&view, i, b & ~strip);
         }
+    }
+    /* TEST: out of stamina in the water: the stick is scaled down, so Link swims at SWIM_TIRED_SPEED, and the dash
+     * button is held back (no dash strokes while exhausted). */
+    if (SWIM_STAMINA && cost_on(K_SPRINT) && player_swimming() && (g_exhausted || g_stamina.stamina <= 0.0f) &&
+        !player_state_starts("Evt")) {
+        u64 dashb = hud_button_swap() ? BTN_B : BTN_X;   /* the swim dash is on the jump button */
+        for (u32 i = 0; i < count; i++) {
+            hid_set_buttons(&view, i, hid_get_buttons(&view, i) & ~dashb);
+            volatile int *st = (volatile int *)((unsigned char *)view.samples + (u64)i * HID_STRIDE + 0x10);
+            st[0] = (int)((float)st[0] * SWIM_TIRED_SPEED);
+            st[1] = (int)((float)st[1] * SWIM_TIRED_SPEED);
+        }
+    }
+    /* TEST: out of stamina on a wall / ladder / ledge: Link loses his grip. A button is pressed for him, 6 frames
+     * down and 6 up, until he is off: first the jump button (top face button) with the stick pulled down (the top
+     * button alone is a climb jump up the wall), then B with the stick centred, alternating. After the filter
+     * above, which strips the jump button while exhausted. */
+    if (CLIMB_STAMINA && cost_on(K_JUMP) && player_climbing() && g_stamina.stamina <= 0.0f &&
+        !player_state_starts("Evt")) {
+        u32 pulse = shb_frames(12u);   /* frames per try (0.2 s), whatever the frame rate */
+        int try_b = (g_drop_tick / pulse) & 1u;
+        u64 jump = hud_button_swap() ? BTN_B : BTN_X;
+        u64 other = hud_button_swap() ? BTN_X : BTN_B;
+        for (u32 i = 0; i < count; i++) {
+            volatile int *st = (volatile int *)((unsigned char *)view.samples + (u64)i * HID_STRIDE + 0x10);
+            u64 b = hid_get_buttons(&view, i) & ~(jump | other);
+            if (g_drop_tick % pulse < pulse / 2u) b |= try_b ? other : jump;
+            hid_set_buttons(&view, i, b);
+            st[0] = 0;
+            st[1] = try_b ? 0 : -32767;   /* stick pulled down for the jump-button try */
+        }
+        if (new_frame) g_drop_tick++;
+    } else {
+        g_drop_tick = 0;
     }
 }

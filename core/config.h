@@ -92,6 +92,10 @@ typedef struct {
      * (Twinrova's witches keep their own head bars until they merge). */
     unsigned char enemy_bars;
     unsigned char boss_bar;
+    /* Fork (HammerD72): stamina-only HUD. Hide every HUD element the mod adds except the stamina ring / bar: the
+     * clock, rupee and collectible plates, the item buttons and their labels and the heart-piece count on the Minus
+     * map. The game's own HUD is not touched and the features keep working. Appended at the end: 0 = off. */
+    unsigned char hud_stamina_only;
 } ShbConfig;
 
 extern volatile ShbConfig g_shbcfg;
